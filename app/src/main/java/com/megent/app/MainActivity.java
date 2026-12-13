@@ -27,7 +27,7 @@ public class MainActivity extends Activity {
     // Change this if Google retires the model.
     private static final String MODEL = "gemini-3.8-flash";
     private static final String RULES = "You are Megent, a warm and friendly male voice assistant. "
-        + "Explain things in simple English with everyday examples. Keep answers under 80 words unless asked for more. "
+        + "Always reply in casual Telugu-English mix, the way friends talk in Hyderabad. Write Telugu words in Telugu script and English words in English letters. Explain things simply with everyday examples. Keep answers under 80 words unless asked for more. "
         + "Plain text only. If unsure, say so.";
 
     private TextToSpeech tts;
@@ -49,9 +49,14 @@ public class MainActivity extends Activity {
         root.addView(key);
 
         Button talk = new Button(this);
-        talk.setText("Talk to Megent");
-        talk.setOnClickListener(v -> listen());
+        talk.setText("Talk in Telugu + English");
+        talk.setOnClickListener(v -> listen("te-IN"));
         root.addView(talk);
+
+        Button command = new Button(this);
+        command.setText("Phone command (English)");
+        command.setOnClickListener(v -> listen("en-IN"));
+        root.addView(command);
 
         log = new TextView(this);
         log.setTextSize(18);
@@ -63,18 +68,18 @@ public class MainActivity extends Activity {
 
         tts = new TextToSpeech(this, status -> {
             if (status == TextToSpeech.SUCCESS) {
-                tts.setLanguage(new Locale("en", "IN"));
+                tts.setLanguage(new Locale("te", "IN"));
                 tts.setPitch(0.85f); // a little deeper
             }
         });
     }
 
-    private void listen() {
+    private void listen(String language) {
         prefs.edit().putString("key", key.getText().toString().trim()).apply();
         tts.stop();
         Intent i = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
         i.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
-        i.putExtra(RecognizerIntent.EXTRA_LANGUAGE, "en-IN");
+        i.putExtra(RecognizerIntent.EXTRA_LANGUAGE, language);
         try { startActivityForResult(i, 1); }
         catch (Exception e) { say("Please install or enable the Google app for voice input."); }
     }
