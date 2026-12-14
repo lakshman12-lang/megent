@@ -1,6 +1,10 @@
 package com.megent.app;
 
 import android.app.Activity;
+import android.view.WindowManager;
+import android.view.View;
+import android.view.Gravity;
+import android.speech.tts.UtteranceProgressListener;
 import android.view.KeyEvent;
 import android.provider.MediaStore;
 import android.provider.CalendarContract;
@@ -73,6 +77,7 @@ public class MainActivity extends Activity {
     private SharedPreferences prefs;
     private JSONArray history = new JSONArray();
     private boolean inSettings, busy;
+    private FaceView face;
     private int speechId;
 
     @Override protected void onCreate(Bundle b) {
@@ -84,7 +89,12 @@ public class MainActivity extends Activity {
             tts.setPitch(0.75f);
             applyVoice();
         });
-        showChat();
+        tts.setOnUtteranceProgressListener(new UtteranceProgressListener() {
+            @Override public void onStart(String id) { runOnUiThread(() -> mood(FaceView.SPEAKING)); }
+            @Override public void onDone(String id) { runOnUiThread(() -> mood(FaceView.IDLE)); }
+            @Override public void onError(String id) { runOnUiThread(() -> mood(FaceView.IDLE)); }
+        });
+        showHome();
     }
 
     // ---------- screens ----------
@@ -104,10 +114,85 @@ public class MainActivity extends Activity {
         return btn;
     }
 
-    private void showChat() {
+    private boolean voiceMode() { return prefs.getBoolean("voiceMode", true); }
+
+    private void showHome() {
         inSettings = false;
+        face = null;
+        if (voiceMode()) showFace(); else showChat();
+    }
+
+    private void showFace() {
+        fullscreen(true);
+        FrameLayout root = new FrameLayout(this);
+        root.setBackgroundColor(0xFF000000);
+        face = new FaceView(this);
+        face.setContentDescription("Tap to talk. Hold for a phone command.");
+        face.setOnClickListener(v -> listen(LANGUAGE_CODES[language()]));
+        face.setOnLongClickListener(v -> { listen("en-IN"); return true; });
+        root.addView(face);
+
+        log = new TextView(this);
+        log.setTextSize(17);
+        log.setTextColor(0xFFE8F5F0);
+        log.setGravity(Gravity.CENTER_HORIZONTAL);
+        scroll = new ScrollView(this);
+        scroll.addView(log);
+        FrameLayout.LayoutParams caption = new FrameLayout.LayoutParams(-1,
+            getResources().getDisplayMetrics().heightPixels / 4, Gravity.BOTTOM);
+        caption.setMargins(40, 0, 40, 40);
+        root.addView(scroll, caption);
+
+        root.addView(gear(), new FrameLayout.LayoutParams(-2, -2, Gravity.TOP | Gravity.END));
+        setContentView(root);
+        render(busy ? "Thinking..." : null);
+    }
+
+    private TextView gear() {
+        TextView g = new TextView(this);
+        g.setText("\u2699");
+        g.setTextSize(32);
+        g.setTextColor(0xFF5CFFC1);
+        g.setPadding(40, 40, 40, 20);
+        g.setContentDescription("Settings menu");
+        g.setOnClickListener(v -> {
+            PopupMenu menu = new PopupMenu(this, g);
+            menu.getMenu().add(0, 1, 0, "Voice assistant");
+            menu.getMenu().add(0, 2, 1, "Chat");
+            menu.getMenu().add(0, 3, 2, "Settings");
+            menu.setOnMenuItemClickListener(item -> {
+                if (item.getItemId() == 3) { showSettings(); return true; }
+                stopSpeaking();
+                prefs.edit().putBoolean("voiceMode", item.getItemId() == 1).apply();
+                showHome();
+                return true;
+            });
+            menu.show();
+        });
+        return g;
+    }
+
+    private void fullscreen(boolean on) {
+        getWindow().getDecorView().setSystemUiVisibility(on ? View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+            | View.SYSTEM_UI_FLAG_FULLSCREEN | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION : 0);
+        if (on) getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        else getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+    }
+
+    @Override public void onWindowFocusChanged(boolean focus) {
+        super.onWindowFocusChanged(focus);
+        if (focus && !inSettings && voiceMode()) fullscreen(true);
+    }
+
+    private void mood(int state) { if (face != null) face.setState(state); }
+
+    private void showChat() {
+        fullscreen(false);
         LinearLayout root = column();
-        button(root, "Settings", this::showSettings);
+        LinearLayout top = new LinearLayout(this);
+        top.setGravity(Gravity.END);
+        top.addView(gear());
+        root.addView(top);
 
         log = new TextView(this);
         log.setTextSize(18);
@@ -137,6 +222,9 @@ public class MainActivity extends Activity {
 
     private void showSettings() {
         inSettings = true;
+        face = null;
+        fullscreen(false);
+        stopSpeaking();
         LinearLayout root = column();
 
         label(root, "Gemini API key");
@@ -169,7 +257,7 @@ public class MainActivity extends Activity {
                 .putBoolean("memory", memory.isChecked())
                 .putString("facts", facts.getText().toString().trim()).apply();
             applyVoice();
-            showChat();
+            showHome();
         });
         button(root, "Change phone voice", this::nextVoice);
         button(root, "Clear chat memory", () -> new AlertDialog.Builder(this)
@@ -223,12 +311,21 @@ public class MainActivity extends Activity {
     }
 
     @Override public void onBackPressed() {
-        if (inSettings) showChat(); else super.onBackPressed();
+        if (inSettings) showHome(); else super.onBackPressed();
     }
 
     private void toast(String text) { Toast.makeText(this, text, Toast.LENGTH_SHORT).show(); }
 
     private void render(String status) {
+        if (voiceMode()) {
+            mood(status != null ? FaceView.THINKING : FaceView.IDLE);
+            JSONObject last = history.optJSONObject(history.length() - 1);
+            log.setText(status != null ? status
+                : last != null && last.optString("role").equals("model") ? last.optString("text")
+                : "Tap my face to talk. Hold it for a phone command.");
+            scroll.scrollTo(0, 0);
+            return;
+        }
         StringBuilder s = new StringBuilder("Hi! I'm Megent. ఏం కావాలి?");
         for (int i = 0; i < history.length(); i++) {
             JSONObject m = history.optJSONObject(i);
@@ -490,6 +587,7 @@ public class MainActivity extends Activity {
         speechId++;
         if (tts != null) tts.stop();
         if (player != null) { player.release(); player = null; }
+        mood(FaceView.IDLE);
     }
 
     private void phoneSpeak(String text) {
@@ -519,7 +617,9 @@ public class MainActivity extends Activity {
                         player = new MediaPlayer();
                         player.setDataSource(file.getPath());
                         player.prepare();
+                        player.setOnCompletionListener(p -> mood(FaceView.IDLE));
                         player.start();
+                        mood(FaceView.SPEAKING);
                     } catch (Exception e) { phoneSpeak(text); }
                 });
             } catch (Exception e) {
