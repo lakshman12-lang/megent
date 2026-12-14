@@ -10,6 +10,7 @@ import android.os.Bundle;
 import android.provider.AlarmClock;
 import android.speech.RecognizerIntent;
 import android.speech.tts.TextToSpeech;
+import android.speech.tts.Voice;
 import android.text.InputType;
 import android.widget.*;
 import org.json.JSONArray;
@@ -18,6 +19,9 @@ import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
 import java.util.Locale;
 import java.util.Scanner;
 import java.util.regex.Matcher;
@@ -58,6 +62,11 @@ public class MainActivity extends Activity {
         command.setOnClickListener(v -> listen("en-IN"));
         root.addView(command);
 
+        Button voice = new Button(this);
+        voice.setText("Change voice");
+        voice.setOnClickListener(v -> nextVoice());
+        root.addView(voice);
+
         log = new TextView(this);
         log.setTextSize(18);
         log.setText("Hi! I'm Megent.\nTry: open YouTube, set alarm 6 30 am, torch on, or ask me anything.");
@@ -70,8 +79,31 @@ public class MainActivity extends Activity {
             if (status == TextToSpeech.SUCCESS) {
                 tts.setLanguage(new Locale("te", "IN"));
                 tts.setPitch(0.85f); // a little deeper
+                for (Voice v : teluguVoices())
+                    if (v.getName().equals(prefs.getString("voice", ""))) tts.setVoice(v);
             }
         });
+    }
+
+    private List<Voice> teluguVoices() {
+        List<Voice> list = new ArrayList<>();
+        try {
+            for (Voice v : tts.getVoices())
+                if (v.getLocale().getLanguage().equals("te")
+                        && !v.getFeatures().contains(TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED)) list.add(v);
+        } catch (Exception e) { /* voice list not ready */ }
+        Collections.sort(list, (a, b) -> a.getName().compareTo(b.getName()));
+        return list;
+    }
+
+    private void nextVoice() {
+        List<Voice> list = teluguVoices();
+        if (list.isEmpty()) { say("Please install Telugu voice data in your phone's text-to-speech settings."); return; }
+        int i = (prefs.getInt("voiceIndex", -1) + 1) % list.size();
+        tts.setVoice(list.get(i));
+        prefs.edit().putInt("voiceIndex", i).putString("voice", list.get(i).getName()).apply();
+        tts.speak("హాయ్, నేను Megent. ఈ voice నచ్చిందా?", TextToSpeech.QUEUE_FLUSH, null, "sample");
+        Toast.makeText(this, "Voice " + (i + 1) + " of " + list.size(), Toast.LENGTH_SHORT).show();
     }
 
     private void listen(String language) {
