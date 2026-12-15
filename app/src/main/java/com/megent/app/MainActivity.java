@@ -1,6 +1,14 @@
 package com.megent.app;
 
 import android.app.Activity;
+import java.util.Date;
+import android.speech.SpeechRecognizer;
+import android.speech.RecognitionListener;
+import android.os.SystemClock;
+import android.os.Looper;
+import android.os.Handler;
+import android.content.pm.PackageManager;
+import android.Manifest;
 import android.view.WindowManager;
 import android.view.View;
 import android.view.Gravity;
@@ -78,6 +86,18 @@ public class MainActivity extends Activity {
     private JSONArray history = new JSONArray();
     private boolean inSettings, busy;
     private FaceView face;
+    private SpeechRecognizer recognizer;
+    private boolean hearing, resumed;
+    private long awakeUntil, speakingUntil;
+    private final Handler handler = new Handler(Looper.getMainLooper());
+    private static final Pattern WAKE = Pattern.compile(
+        "\\b(hey|hi|hay|a)[\\s,]*(me ?gent|megan|magent|meg ?agent|mega ?nt|agent|magnet)\\w*", Pattern.CASE_INSENSITIVE);
+    private final Runnable keepListening = new Runnable() {
+        @Override public void run() {
+            startWake();
+            handler.postDelayed(this, 1200);
+        }
+    };
     private int speechId;
 
     @Override protected void onCreate(Bundle b) {
@@ -86,7 +106,7 @@ public class MainActivity extends Activity {
         try { history = new JSONArray(prefs.getString("history", "[]")); } catch (JSONException ignored) { }
         tts = new TextToSpeech(this, status -> {
             if (status != TextToSpeech.SUCCESS) return;
-            tts.setPitch(0.75f);
+            tts.setPitch(1.4f); // small robot boy
             applyVoice();
         });
         tts.setOnUtteranceProgressListener(new UtteranceProgressListener() {
@@ -146,6 +166,9 @@ public class MainActivity extends Activity {
         root.addView(gear(), new FrameLayout.LayoutParams(-2, -2, Gravity.TOP | Gravity.END));
         setContentView(root);
         render(busy ? "Thinking..." : null);
+        if (prefs.getBoolean("wake", true)
+                && checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED)
+            requestPermissions(new String[] {Manifest.permission.RECORD_AUDIO}, 9);
     }
 
     private TextView gear() {
@@ -184,7 +207,80 @@ public class MainActivity extends Activity {
         if (focus && !inSettings && voiceMode()) fullscreen(true);
     }
 
-    private void mood(int state) { if (face != null) face.setState(state); }
+    private void mood(int state) {
+        if (state == FaceView.IDLE) speakingUntil = 0;
+        if (face != null) face.setState(state);
+    }
+
+    private void expression(String mood) { if (face != null) face.setMood(mood); }
+
+    // ---------- "Hey Megent", only while the face is on screen ----------
+
+    @Override protected void onResume() {
+        super.onResume();
+        resumed = true;
+        handler.removeCallbacks(keepListening);
+        handler.postDelayed(keepListening, 600);
+    }
+
+    @Override protected void onPause() {
+        resumed = false;
+        handler.removeCallbacks(keepListening);
+        stopWake();
+        super.onPause();
+    }
+
+    private void stopWake() {
+        hearing = false;
+        if (recognizer != null) { recognizer.destroy(); recognizer = null; }
+    }
+
+    private void startWake() {
+        boolean allowed = resumed && voiceMode() && !inSettings && prefs.getBoolean("wake", true)
+            && checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED;
+        if (!allowed || busy || SystemClock.uptimeMillis() < speakingUntil) { stopWake(); return; }
+        if (hearing || !SpeechRecognizer.isRecognitionAvailable(this)) return;
+        if (recognizer == null) {
+            recognizer = SpeechRecognizer.createSpeechRecognizer(this);
+            recognizer.setRecognitionListener(new RecognitionListener() {
+                @Override public void onResults(Bundle results) {
+                    hearing = false;
+                    ArrayList<String> words = results.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);
+                    if (words != null && !words.isEmpty()) wake(words.get(0));
+                }
+                @Override public void onError(int error) { stopWake(); }
+                @Override public void onReadyForSpeech(Bundle b) { }
+                @Override public void onBeginningOfSpeech() { }
+                @Override public void onRmsChanged(float level) { }
+                @Override public void onBufferReceived(byte[] buffer) { }
+                @Override public void onEndOfSpeech() { }
+                @Override public void onPartialResults(Bundle b) { }
+                @Override public void onEvent(int type, Bundle b) { }
+            });
+        }
+        // English catches the wake word and app names; after it, listen in the chosen language
+        boolean awake = SystemClock.uptimeMillis() < awakeUntil;
+        hearing = true;
+        recognizer.startListening(new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
+            .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+            .putExtra(RecognizerIntent.EXTRA_LANGUAGE, awake ? LANGUAGE_CODES[language()] : "en-IN"));
+    }
+
+    private void wake(String heard) {
+        Matcher m = WAKE.matcher(heard);
+        String command;
+        if (m.find()) command = heard.substring(m.end()).replaceFirst("^[\\s,.!?]+", "").trim();
+        else if (SystemClock.uptimeMillis() < awakeUntil) command = heard.trim();
+        else { if (log != null) log.setText("I heard: " + heard); return; }
+        if (command.isEmpty()) {
+            awakeUntil = SystemClock.uptimeMillis() + 10000;
+            expression("listen");
+            log.setText("Yes? Tell me.");
+        } else {
+            awakeUntil = 0;
+            handle(command);
+        }
+    }
 
     private void showChat() {
         fullscreen(false);
@@ -237,6 +333,7 @@ public class MainActivity extends Activity {
         Spinner lang = spinner(root, LANGUAGES, language());
         label(root, "Specialist agent");
         Spinner agent = spinner(root, AGENTS, prefs.getInt("agent", 0));
+        Switch wakeSwitch = toggle(root, "Listen for Hey Megent on the face screen", "wake");
         Switch web = toggle(root, "Web search (may use more of your free limit)", "web");
         Switch boy = toggle(root, "Natural boy voice (uses your API key)", "boyVoice");
         Switch memory = toggle(root, "Memory (remember our chats)", "memory");
@@ -252,6 +349,7 @@ public class MainActivity extends Activity {
             prefs.edit().putString("key", key.getText().toString().trim())
                 .putBoolean("boyVoice", boy.isChecked())
                 .putBoolean("web", web.isChecked())
+                .putBoolean("wake", wakeSwitch.isChecked())
                 .putInt("language", lang.getSelectedItemPosition())
                 .putInt("agent", agent.getSelectedItemPosition())
                 .putBoolean("memory", memory.isChecked())
@@ -320,9 +418,8 @@ public class MainActivity extends Activity {
         if (voiceMode()) {
             mood(status != null ? FaceView.THINKING : FaceView.IDLE);
             JSONObject last = history.optJSONObject(history.length() - 1);
-            log.setText(status != null ? status
-                : last != null && last.optString("role").equals("model") ? last.optString("text")
-                : "Tap my face to talk. Hold it for a phone command.");
+            boolean longAnswer = last != null && last.optString("role").equals("model") && last.optString("text").length() > 600;
+            log.setText(status != null ? status : longAnswer ? last.optString("text") : "Say \"Hey Megent\", or tap my face.");
             scroll.scrollTo(0, 0);
             return;
         }
@@ -350,6 +447,7 @@ public class MainActivity extends Activity {
     private void listen(String language) {
         if (busy) return;
         stopSpeaking();
+        stopWake();
         Intent i = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
         i.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
         i.putExtra(RecognizerIntent.EXTRA_LANGUAGE, language);
@@ -395,6 +493,7 @@ public class MainActivity extends Activity {
 
     private void handle(String heard) {
         stopSpeaking();
+        expression("neutral");
         remember("user", heard);
         render(null);
         String t = heard.toLowerCase(Locale.US).replace(".", "").trim();
@@ -405,6 +504,17 @@ public class MainActivity extends Activity {
         }
         else if (attachment != null) ask();
         else if (t.startsWith("open ")) openApp(t.substring(5));
+        else if (t.endsWith(" open cheyyi") || t.endsWith(" open chey")) openApp(t.substring(0, t.lastIndexOf(" open ")));
+        else if (t.startsWith("search youtube for "))
+            send(new Intent(Intent.ACTION_VIEW, Uri.parse("https://www.youtube.com/results?search_query=" + Uri.encode(t.substring(19)))), "Searching YouTube.");
+        else if (t.startsWith("navigate to "))
+            send(new Intent(Intent.ACTION_VIEW, Uri.parse("geo:0,0?q=" + Uri.encode(t.substring(12)))), "Opening the map.");
+        else if (t.matches("call [+0-9 ]{3,}"))
+            send(new Intent(Intent.ACTION_DIAL, Uri.parse("tel:" + t.substring(5).replace(" ", ""))), "Press call to confirm.");
+        else if (t.startsWith("send message "))
+            send(Intent.createChooser(new Intent(Intent.ACTION_SEND).setType("text/plain")
+                .putExtra(Intent.EXTRA_TEXT, heard.substring(heard.toLowerCase(Locale.US).indexOf("message ") + 8)), "Send with"),
+                "Choose who to send it to.");
         else if (t.startsWith("torch") || t.startsWith("flashlight") || t.startsWith("turn on torch") || t.startsWith("turn off torch"))
             torch(!t.contains("off"));
         else if (t.startsWith("set alarm") || t.startsWith("set an alarm")) alarm(t);
@@ -424,13 +534,18 @@ public class MainActivity extends Activity {
         Intent main = new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER);
         for (ResolveInfo r : getPackageManager().queryIntentActivities(main, 0)) {
             String label = r.loadLabel(getPackageManager()).toString();
-            if (label.equalsIgnoreCase(name.trim())) {
+            if (label.replace(" ", "").equalsIgnoreCase(name.replace(" ", ""))) {
                 reply("Opening " + label);
                 startActivity(getPackageManager().getLaunchIntentForPackage(r.activityInfo.packageName));
                 return;
             }
         }
         reply("I couldn't find an app called " + name);
+    }
+
+    private void send(Intent intent, String done) {
+        try { startActivity(intent); reply(done); }
+        catch (Exception e) { reply("I couldn't find an app for that."); }
     }
 
     private void torch(boolean on) {
@@ -518,6 +633,8 @@ public class MainActivity extends Activity {
             }
             String facts = prefs.getString("facts", "");
             String rules = RULES + LANGUAGE_RULES[language()] + AGENT_RULES[prefs.getInt("agent", 0)];
+            rules += " The time on the user's phone is " + new Date() + ".";
+            rules += " Start every reply with one mood tag that fits it: [neutral] [happy] [sad] [surprised] [love] or [angry].";
             if (!facts.isEmpty()) rules += " Things the user asked you to remember: " + facts;
             if (attachment != null && contents.length() > 0)
                 contents.getJSONObject(contents.length() - 1).getJSONArray("parts").put(attachment);
@@ -545,7 +662,13 @@ public class MainActivity extends Activity {
                 answer = "Sorry, I couldn't get an answer. " + e.getMessage();
             }
             String result = answer;
-            runOnUiThread(() -> { busy = false; reply(result); });
+            runOnUiThread(() -> {
+                busy = false;
+                Matcher tag = Pattern.compile("^\\s*\\[(\\w+)\\]\\s*").matcher(result);
+                boolean tagged = tag.find();
+                expression(tagged ? tag.group(1).toLowerCase(Locale.US) : "neutral");
+                reply(tagged ? result.substring(tag.end()) : result);
+            });
         }).start();
     }
 
@@ -596,6 +719,8 @@ public class MainActivity extends Activity {
 
     private void speak(String text) {
         stopSpeaking();
+        speakingUntil = SystemClock.uptimeMillis() + 60000;
+        stopWake();
         String apiKey = prefs.getString("key", "");
         if (apiKey.isEmpty() || !prefs.getBoolean("boyVoice", true)) { phoneSpeak(text); return; }
         int id = speechId;
@@ -604,7 +729,7 @@ public class MainActivity extends Activity {
                 JSONObject body = new JSONObject()
                     .put("contents", new JSONArray().put(new JSONObject().put("role", "user").put("parts", new JSONArray()
                         .put(new JSONObject().put("text", text)
-                            .put("speech_metadata", new JSONObject().put("style", "warm, friendly young man"))))))
+                            .put("speech_metadata", new JSONObject().put("style", "cute, cheerful little robot boy"))))))
                     .put("generationConfig", new JSONObject()
                         .put("responseModalities", new JSONArray().put("AUDIO"))
                         .put("speechConfig", new JSONObject().put("voiceConfig", new JSONObject().put("voice", BOY_VOICE))));
@@ -667,5 +792,5 @@ public class MainActivity extends Activity {
         toast("Voice " + (i + 1) + " of " + list.size());
     }
 
-    @Override protected void onDestroy() { stopSpeaking(); tts.shutdown(); super.onDestroy(); }
+    @Override protected void onDestroy() { stopWake(); stopSpeaking(); tts.shutdown(); super.onDestroy(); }
 }
