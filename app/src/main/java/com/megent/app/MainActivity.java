@@ -48,7 +48,9 @@ import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 import java.util.Locale;
 import java.util.Scanner;
 import java.util.regex.Matcher;
@@ -402,6 +404,7 @@ public class MainActivity extends Activity {
                 toast("Chat deleted");
             })
             .setNegativeButton("Cancel", null).show());
+        button(root, "Plugins: connect apps", this::showPlugins);
         button(root, "Attach APK and install", () -> {
             Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE);
             i.setType("application/vnd.android.package-archive");
@@ -428,6 +431,43 @@ public class MainActivity extends Activity {
         tts.setLanguage(new Locale(code[0], code[1]));
         for (Voice v : phoneVoices())
             if (v.getName().equals(prefs.getString("voice", ""))) tts.setVoice(v);
+    }
+
+    private void showPlugins() {
+        inSettings = true;
+        LinearLayout root = column();
+        label(root, "Plugins: choose the apps Megent may open and send tasks to.");
+        Switch all = new Switch(this);
+        all.setText("Connect all apps");
+        all.setChecked(prefs.getBoolean("pluginsAll", true));
+        root.addView(all);
+        LinearLayout list = new LinearLayout(this);
+        list.setOrientation(LinearLayout.VERTICAL);
+        list.setVisibility(all.isChecked() ? View.GONE : View.VISIBLE);
+        root.addView(list);
+        all.setOnCheckedChangeListener((b, on) -> {
+            prefs.edit().putBoolean("pluginsAll", on).apply();
+            list.setVisibility(on ? View.GONE : View.VISIBLE);
+        });
+        Set<String> chosen = new HashSet<>(prefs.getStringSet("plugins", new HashSet<>()));
+        PackageManager pm = getPackageManager();
+        List<ResolveInfo> apps = pm.queryIntentActivities(new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER), 0);
+        Collections.sort(apps, (a, b) -> a.loadLabel(pm).toString().compareToIgnoreCase(b.loadLabel(pm).toString()));
+        for (ResolveInfo r : apps) {
+            String pkg = r.activityInfo.packageName;
+            CheckBox box = new CheckBox(this);
+            box.setText(r.loadLabel(pm));
+            box.setChecked(chosen.contains(pkg));
+            box.setOnCheckedChangeListener((b, on) -> {
+                if (on) chosen.add(pkg); else chosen.remove(pkg);
+                prefs.edit().putStringSet("plugins", new HashSet<>(chosen)).apply();
+            });
+            list.addView(box);
+        }
+        button(root, "Done", this::showSettings);
+        ScrollView sv = new ScrollView(this);
+        sv.addView(root);
+        setContentView(sv);
     }
 
     private void label(LinearLayout parent, String text) {
@@ -571,6 +611,11 @@ public class MainActivity extends Activity {
         for (ResolveInfo r : getPackageManager().queryIntentActivities(main, 0)) {
             String label = r.loadLabel(getPackageManager()).toString();
             if (label.replace(" ", "").equalsIgnoreCase(name.replace(" ", ""))) {
+                if (!prefs.getBoolean("pluginsAll", true)
+                        && !prefs.getStringSet("plugins", new HashSet<>()).contains(r.activityInfo.packageName)) {
+                    reply(label + " is not connected. Turn it on in Settings, Plugins.");
+                    return;
+                }
                 reply("Opening " + label);
                 startActivity(getPackageManager().getLaunchIntentForPackage(r.activityInfo.packageName));
                 return;
