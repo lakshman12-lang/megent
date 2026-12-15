@@ -2,6 +2,6 @@ plugins { id 'com.android.application' }
 android {
     namespace 'com.megent.app'
     compileSdk 35
-    defaultConfig { applicationId 'com.megent.app'; minSdk 29; targetSdk 34; versionCode 7; versionName '1.6' }
+    defaultConfig { applicationId 'com.megent.app'; minSdk 29; targetSdk 34; versionCode 8; versionName '1.7' }
     compileOptions { encoding 'UTF-8'; sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
 }

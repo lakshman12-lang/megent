@@ -1,0 +1,84 @@
+package com.megent.app;
+
+import android.app.*;
+import android.content.Intent;
+import android.content.pm.ServiceInfo;
+import android.os.*;
+import android.speech.*;
+import java.util.ArrayList;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+
+/** Listens for "Hey Megent" while the app is not on screen, then opens Megent. */
+public class WakeService extends Service {
+    private static final Pattern WAKE = Pattern.compile(
+        "\\b(hey|hi|hay|a)[\\s,]*(me ?gent|megan|magent|meg ?agent|mega ?nt|agent|magnet)\\w*", Pattern.CASE_INSENSITIVE);
+    private final Handler handler = new Handler(Looper.getMainLooper());
+    private SpeechRecognizer recognizer;
+    private boolean hearing;
+    private final Runnable loop = new Runnable() {
+        @Override public void run() {
+            if (MainActivity.visible) stopListening(); else listen();
+            handler.postDelayed(this, 1500);
+        }
+    };
+
+    @Override public int onStartCommand(Intent i, int flags, int id) {
+        NotificationManager nm = getSystemService(NotificationManager.class);
+        nm.createNotificationChannel(new NotificationChannel("quiet", "Megent is listening", NotificationManager.IMPORTANCE_LOW));
+        nm.createNotificationChannel(new NotificationChannel("wake", "Megent wake-up", NotificationManager.IMPORTANCE_HIGH));
+        Notification n = new Notification.Builder(this, "quiet").setSmallIcon(android.R.drawable.ic_btn_speak_now)
+            .setContentTitle("Megent is listening for \"Hey Megent\"").setOngoing(true).build();
+        startForeground(1, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE);
+        handler.removeCallbacks(loop);
+        handler.post(loop);
+        return START_STICKY;
+    }
+
+    private void stopListening() {
+        hearing = false;
+        if (recognizer != null) { recognizer.destroy(); recognizer = null; }
+    }
+
+    private void listen() {
+        if (hearing || !SpeechRecognizer.isRecognitionAvailable(this)) return;
+        if (recognizer == null) {
+            recognizer = SpeechRecognizer.createSpeechRecognizer(this);
+            recognizer.setRecognitionListener(new RecognitionListener() {
+                @Override public void onResults(Bundle r) {
+                    hearing = false;
+                    ArrayList<String> w = r.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);
+                    if (w == null || w.isEmpty()) return;
+                    Matcher m = WAKE.matcher(w.get(0));
+                    if (m.find()) open(w.get(0).substring(m.end()).replaceFirst("^[\\s,.!?]+", "").trim());
+                }
+                @Override public void onError(int e) { stopListening(); }
+                @Override public void onReadyForSpeech(Bundle b) { }
+                @Override public void onBeginningOfSpeech() { }
+                @Override public void onRmsChanged(float v) { }
+                @Override public void onBufferReceived(byte[] b) { }
+                @Override public void onEndOfSpeech() { }
+                @Override public void onPartialResults(Bundle b) { }
+                @Override public void onEvent(int t, Bundle b) { }
+            });
+        }
+        hearing = true;
+        recognizer.startListening(new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
+            .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+            .putExtra(RecognizerIntent.EXTRA_LANGUAGE, "en-IN"));
+    }
+
+    private void open(String command) {
+        Intent i = new Intent(this, MainActivity.class).putExtra("command", command)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+        PendingIntent pi = PendingIntent.getActivity(this, 0, i, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+        Notification n = new Notification.Builder(this, "wake").setSmallIcon(android.R.drawable.ic_btn_speak_now)
+            .setContentTitle("Megent").setContentText("Yes? Tap to talk").setContentIntent(pi)
+            .setFullScreenIntent(pi, true).setAutoCancel(true).build();
+        getSystemService(NotificationManager.class).notify(2, n);
+        try { startActivity(i); } catch (Exception ignored) { /* the notification opens it instead */ }
+    }
+
+    @Override public void onDestroy() { handler.removeCallbacks(loop); stopListening(); super.onDestroy(); }
+    @Override public IBinder onBind(Intent i) { return null; }
+}

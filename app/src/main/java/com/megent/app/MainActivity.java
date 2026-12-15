@@ -85,6 +85,7 @@ public class MainActivity extends Activity {
     private SharedPreferences prefs;
     private JSONArray history = new JSONArray();
     private boolean inSettings, busy;
+    static volatile boolean visible;
     private FaceView face;
     private SpeechRecognizer recognizer;
     private boolean hearing, resumed;
@@ -114,7 +115,33 @@ public class MainActivity extends Activity {
             @Override public void onDone(String id) { runOnUiThread(() -> mood(FaceView.IDLE)); }
             @Override public void onError(String id) { runOnUiThread(() -> mood(FaceView.IDLE)); }
         });
+        setShowWhenLocked(true);
+        setTurnScreenOn(true);
         showHome();
+        applyBackground();
+        runCommand(getIntent());
+    }
+
+    @Override protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        runCommand(intent);
+    }
+
+    private void runCommand(Intent intent) {
+        String c = intent.getStringExtra("command");
+        if (c == null) return;
+        intent.removeExtra("command");
+        if (c.isEmpty()) { awakeUntil = SystemClock.uptimeMillis() + 10000; expression("listen"); log.setText("Yes? Tell me."); }
+        else handle(c);
+    }
+
+    private void applyBackground() {
+        Intent svc = new Intent(this, WakeService.class);
+        if (prefs.getBoolean("bg", false)) {
+            if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) return;
+            try { startForegroundService(svc); } catch (Exception e) { toast("Couldn't start background listening."); }
+        } else stopService(svc);
     }
 
     // ---------- screens ----------
@@ -219,12 +246,14 @@ public class MainActivity extends Activity {
     @Override protected void onResume() {
         super.onResume();
         resumed = true;
+        visible = true;
         handler.removeCallbacks(keepListening);
         handler.postDelayed(keepListening, 600);
     }
 
     @Override protected void onPause() {
         resumed = false;
+        visible = false;
         handler.removeCallbacks(keepListening);
         stopWake();
         super.onPause();
@@ -334,6 +363,7 @@ public class MainActivity extends Activity {
         label(root, "Specialist agent");
         Spinner agent = spinner(root, AGENTS, prefs.getInt("agent", 0));
         Switch wakeSwitch = toggle(root, "Listen for Hey Megent on the face screen", "wake");
+        Switch bgSwitch = toggle(root, "Always listen, even on lock and home screen", "bg");
         Switch web = toggle(root, "Web search (may use more of your free limit)", "web");
         Switch boy = toggle(root, "Natural boy voice (uses your API key)", "boyVoice");
         Switch memory = toggle(root, "Memory (remember our chats)", "memory");
@@ -350,11 +380,17 @@ public class MainActivity extends Activity {
                 .putBoolean("boyVoice", boy.isChecked())
                 .putBoolean("web", web.isChecked())
                 .putBoolean("wake", wakeSwitch.isChecked())
+                .putBoolean("bg", bgSwitch.isChecked())
                 .putInt("language", lang.getSelectedItemPosition())
                 .putInt("agent", agent.getSelectedItemPosition())
                 .putBoolean("memory", memory.isChecked())
                 .putString("facts", facts.getText().toString().trim()).apply();
             applyVoice();
+            if (bgSwitch.isChecked()) {
+                requestPermissions(new String[] {Manifest.permission.RECORD_AUDIO, Manifest.permission.POST_NOTIFICATIONS}, 10);
+                toast("Allow the microphone and notifications, then open Settings and Save again.");
+            }
+            applyBackground();
             showHome();
         });
         button(root, "Change phone voice", this::nextVoice);
