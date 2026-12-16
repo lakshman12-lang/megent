@@ -567,7 +567,7 @@ public class MainActivity extends Activity {
     private Set<String> addedSet() {
         Set<String> saved = prefs.getStringSet("plugins2", null);
         Set<String> set = new HashSet<>();
-        if (saved == null) { for (String[] c : CATALOG) set.add(c[2]); } else set.addAll(saved);
+        if (saved != null) set.addAll(saved); // nothing is connected until you tap +
         return set;
     }
 
@@ -912,7 +912,7 @@ public class MainActivity extends Activity {
             String label = r.loadLabel(getPackageManager()).toString();
             if (label.replace(" ", "").equalsIgnoreCase(name.replace(" ", ""))) {
                 if (!allowed(r.activityInfo.packageName)) {
-                    reply(label + " is not connected. Turn it on in Settings, Customize, Plugins.");
+                    reply(label + " is not connected. Tap + next to it in Settings, Customize, Plugins.");
                     return;
                 }
                 reply("Opening " + label);
