@@ -65,6 +65,7 @@ import java.util.regex.Pattern;
 public class MainActivity extends Activity {
     // Change these if Google retires a model.
     private static final String CHAT_MODEL = "gemini-3.8-flash";
+    private static final String FALLBACK_MODEL = "gemini-3.5-flash-lite";
     private static final String VOICE_MODEL = "gemini-3.8-flash-lite-tts";
     private static final String BOY_VOICE = "Puck";
     private static final String RULES = "You are Megent, a warm and friendly male voice assistant. "
@@ -1185,7 +1186,12 @@ public class MainActivity extends Activity {
                     answer = "(Web search didn't work, so this may be out of date.) " + text(post(CHAT_MODEL, apiKey, body));
                 }
             } catch (Exception e) {
-                answer = "Sorry, I couldn't get an answer. " + e.getMessage();
+                String m = String.valueOf(e.getMessage());
+                answer = m.contains("503") || m.contains("429")
+                    ? "Google's AI is busy right now. Please try again in a minute."
+                    : m.contains("400") || m.contains("403")
+                    ? "Google didn't accept your API key. Check it in Settings."
+                    : "Sorry, I couldn't get an answer. " + m;
             }
             String result = answer;
             runOnUiThread(() -> {
@@ -1206,6 +1212,21 @@ public class MainActivity extends Activity {
 
     /** Returns the parts of the first answer. */
     private JSONArray post(String model, String apiKey, JSONObject body) throws Exception {
+        String[] tries = model.equals(CHAT_MODEL) ? new String[] {model, model, FALLBACK_MODEL} : new String[] {model};
+        Exception last = null;
+        for (int i = 0; i < tries.length; i++) {
+            try { return postOnce(tries[i], apiKey, body); }
+            catch (Exception e) {
+                last = e;
+                String m = String.valueOf(e.getMessage());
+                if (!(m.contains("503") || m.contains("429") || m.contains("500"))) throw e;
+                if (i < tries.length - 1) Thread.sleep(1500);
+            }
+        }
+        throw last;
+    }
+
+    private JSONArray postOnce(String model, String apiKey, JSONObject body) throws Exception {
         HttpURLConnection c = (HttpURLConnection) new URL(
             "https://generativelanguage.googleapis.com/v1beta/models/" + model + ":generateContent").openConnection();
         c.setRequestMethod("POST");
