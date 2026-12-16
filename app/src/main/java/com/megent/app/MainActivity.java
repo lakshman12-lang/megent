@@ -328,12 +328,12 @@ public class MainActivity extends Activity {
         LinearLayout root = column();
         LinearLayout top = new LinearLayout(this);
         top.setGravity(Gravity.CENTER_VERTICAL);
-        TextView menu = text("\u2630", 24, 0xFFFFFFFF);
-        menu.setPadding(dp(16), dp(8), dp(16), dp(8));
-        menu.setBackground(shape(0xFF282828, 0, true));
-        menu.setContentDescription("Chat history");
-        menu.setOnClickListener(v -> showHistory());
-        top.addView(menu);
+        TextView menuBtn = text("\u2630", 24, 0xFFFFFFFF);
+        menuBtn.setPadding(dp(16), dp(8), dp(16), dp(8));
+        menuBtn.setBackground(shape(0xFF282828, 0, true));
+        menuBtn.setContentDescription("Chat history");
+        menuBtn.setOnClickListener(v -> showHistory());
+        top.addView(menuBtn);
         top.addView(new View(this), new LinearLayout.LayoutParams(0, 1, 1));
         TextView pen = text("\u270E", 24, 0xFFFFFFFF);
         pen.setPadding(dp(16), dp(8), dp(16), dp(8));
