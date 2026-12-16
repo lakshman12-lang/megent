@@ -1,6 +1,8 @@
 package com.megent.app;
 
 import android.app.Activity;
+import android.text.Editable;
+import android.text.TextWatcher;
 import android.graphics.Bitmap;
 import android.graphics.drawable.GradientDrawable;
 import java.util.Date;
@@ -169,6 +171,7 @@ public class MainActivity extends Activity {
 
     private void showHome() {
         inSettings = false;
+        backAction = null;
         face = null;
         if (voiceMode()) showFace(); else showChat();
     }
@@ -392,6 +395,7 @@ public class MainActivity extends Activity {
 
     private void showSettings() {
         inSettings = true;
+        backAction = null;
         face = null;
         fullscreen(false);
         stopSpeaking();
@@ -447,7 +451,7 @@ public class MainActivity extends Activity {
                 toast("Chat deleted");
             })
             .setNegativeButton("Cancel", null).show());
-        button(root, "Plugins: connect apps", this::showPlugins);
+        button(root, "Customize", this::showCustomize);
         button(root, "Attach APK and install", () -> {
             Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE);
             i.setType("application/vnd.android.package-archive");
@@ -476,41 +480,267 @@ public class MainActivity extends Activity {
             if (v.getName().equals(prefs.getString("voice", ""))) tts.setVoice(v);
     }
 
-    private void showPlugins() {
+    // ---------- Customize: plugins and memory ----------
+
+    private static final String[][] CATALOG = {
+        {"Instagram", "Reels, photos and messages", "com.instagram.android", "Social"},
+        {"Snapchat", "Snaps, chats and stories", "com.snapchat.android", "Social"},
+        {"WhatsApp", "Chat and calls", "com.whatsapp", "Social"},
+        {"Facebook", "Friends, groups and pages", "com.facebook.katana", "Social"},
+        {"X", "Posts and news", "com.twitter.android", "Social"},
+        {"Telegram", "Fast, secure messaging", "org.telegram.messenger", "Social"},
+        {"Threads", "Text conversations", "com.instagram.barcelona", "Social"},
+        {"LinkedIn", "Jobs and networking", "com.linkedin.android", "Social"},
+        {"Reddit", "Communities and discussions", "com.reddit.frontpage", "Social"},
+        {"Pinterest", "Ideas and inspiration", "com.pinterest", "Social"},
+        {"YouTube", "Watch and search videos", "com.google.android.youtube", "Video and music"},
+        {"Spotify", "Music and podcasts", "com.spotify.music", "Video and music"},
+        {"YouTube Music", "Songs and playlists", "com.google.android.apps.youtube.music", "Video and music"},
+        {"Netflix", "Movies and series", "com.netflix.mediaclient", "Video and music"},
+        {"Hotstar", "Cricket, movies and shows", "in.startv.hotstar", "Video and music"},
+        {"Prime Video", "Movies and series", "com.amazon.avod.thirdpartyclient", "Video and music"},
+        {"Gmail", "Read and write email", "com.google.android.gm", "Google"},
+        {"Maps", "Navigate and find places", "com.google.android.apps.maps", "Google"},
+        {"Chrome", "Browse the web", "com.android.chrome", "Google"},
+        {"Calendar", "Events and reminders", "com.google.android.calendar", "Google"},
+        {"Drive", "Files, Docs and Sheets", "com.google.android.apps.docs", "Google"},
+        {"Photos", "Your pictures and videos", "com.google.android.apps.photos", "Google"},
+        {"Meet", "Video calls", "com.google.android.apps.tachyon", "Google"},
+        {"Amazon", "Shop millions of products", "in.amazon.mShop.android.shopping", "Shopping and food"},
+        {"Flipkart", "Shop online", "com.flipkart.android", "Shopping and food"},
+        {"Meesho", "Affordable online shopping", "com.meesho.supply", "Shopping and food"},
+        {"Swiggy", "Food and groceries", "in.swiggy.android", "Shopping and food"},
+        {"Zomato", "Order food", "com.application.zomato", "Shopping and food"},
+        {"Uber", "Book a ride", "com.ubercab", "Travel"},
+        {"Ola", "Book a cab", "com.olacabs.customer", "Travel"},
+        {"Rapido", "Bike taxi and autos", "com.rapido.passenger", "Travel"},
+        {"IRCTC Rail Connect", "Train tickets", "cris.org.in.prs.ima", "Travel"},
+        {"Google Pay", "Pay and send money", "com.google.android.apps.nbu.paisa.user", "Payments (opens only)"},
+        {"PhonePe", "Pay and recharge", "com.phonepe.app", "Payments (opens only)"},
+        {"Paytm", "Pay and recharge", "net.one97.paytm", "Payments (opens only)"},
+        {"Notion", "Docs, tasks and notes", "notion.id", "Work"},
+        {"Slack", "Team chat", "com.Slack", "Work"},
+        {"Zoom", "Meetings", "us.zoom.videomeetings", "Work"},
+        {"Truecaller", "Caller ID and spam block", "com.truecaller", "Work"}};
+    private Runnable backAction;
+
+    private int dp(int v) { return (int) (v * getResources().getDisplayMetrics().density); }
+
+    private TextView text(String t, int size, int color) {
+        TextView x = new TextView(this);
+        x.setText(t);
+        x.setTextSize(size);
+        x.setTextColor(color);
+        return x;
+    }
+
+    private GradientDrawable shape(int color, int radius, boolean oval) {
+        GradientDrawable g = new GradientDrawable();
+        g.setColor(color);
+        if (oval) g.setShape(GradientDrawable.OVAL); else g.setCornerRadius(radius);
+        return g;
+    }
+
+    private LinearLayout screen(String title, Runnable back) {
         inSettings = true;
-        LinearLayout root = column();
-        label(root, "Plugins: choose the apps Megent may open and send tasks to.");
-        Switch all = new Switch(this);
-        all.setText("Connect all apps");
-        all.setChecked(prefs.getBoolean("pluginsAll", true));
-        root.addView(all);
+        face = null;
+        fullscreen(false);
+        stopSpeaking();
+        backAction = back;
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setBackgroundColor(0xFF000000);
+        root.setPadding(dp(16), dp(40), dp(16), dp(16));
+        FrameLayout top = new FrameLayout(this);
+        TextView arrow = text("\u2190", 24, 0xFFFFFFFF);
+        arrow.setGravity(Gravity.CENTER);
+        arrow.setBackground(shape(0xFF282828, 0, true));
+        arrow.setOnClickListener(v -> back.run());
+        top.addView(arrow, new FrameLayout.LayoutParams(dp(44), dp(44), Gravity.START));
+        TextView t = text(title, 18, 0xFFFFFFFF);
+        t.setGravity(Gravity.CENTER);
+        top.addView(t, new FrameLayout.LayoutParams(-2, dp(44), Gravity.CENTER_HORIZONTAL));
+        root.addView(top);
+        return root;
+    }
+
+    private Set<String> addedSet() {
+        Set<String> saved = prefs.getStringSet("plugins2", null);
+        Set<String> set = new HashSet<>();
+        if (saved == null) { for (String[] c : CATALOG) set.add(c[2]); } else set.addAll(saved);
+        return set;
+    }
+
+    private boolean allowed(String pkg) {
+        for (String[] c : CATALOG) if (c[2].equals(pkg)) return addedSet().contains(pkg);
+        return true;
+    }
+
+    private int addedCount() {
+        int n = 0;
+        Set<String> set = addedSet();
+        for (String[] c : CATALOG) if (set.contains(c[2])) n++;
+        return n;
+    }
+
+    private boolean installed(String pkg) {
+        try { getPackageManager().getPackageInfo(pkg, 0); return true; } catch (Exception e) { return false; }
+    }
+
+    private View iconFor(String name, String pkg, int size) {
+        try {
+            ImageView v = new ImageView(this);
+            v.setImageDrawable(getPackageManager().getApplicationIcon(pkg));
+            v.setLayoutParams(new LinearLayout.LayoutParams(size, size));
+            return v;
+        } catch (Exception e) {
+            TextView v = text(name.substring(0, 1), 20, 0xFFFFFFFF);
+            v.setGravity(Gravity.CENTER);
+            v.setBackground(shape(0xFF3A4A6B, 0, true));
+            v.setLayoutParams(new LinearLayout.LayoutParams(size, size));
+            return v;
+        }
+    }
+
+    private LinearLayout row(String icon, String title, String value, Runnable action) {
+        LinearLayout r = new LinearLayout(this);
+        r.setGravity(Gravity.CENTER_VERTICAL);
+        r.setPadding(dp(20), dp(20), dp(20), dp(20));
+        r.addView(text(icon, 22, 0xFFFFFFFF));
+        TextView t = text(title, 18, 0xFFFFFFFF);
+        t.setPadding(dp(14), 0, 0, 0);
+        r.addView(t, new LinearLayout.LayoutParams(0, -2, 1));
+        r.addView(text(value + "   \u203A", 15, 0xFF9A9A9A));
+        r.setOnClickListener(v -> action.run());
+        return r;
+    }
+
+    private void showCustomize() {
+        LinearLayout root = screen("Customize", this::showSettings);
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setBackground(shape(0xFF282828, dp(24), false));
+        card.addView(row("\uD83D\uDD0C", "Plugins", addedCount() + " added", this::showPlugins));
+        card.addView(row("\uD83D\uDCD6", "Memory", history.length() + " messages", this::showMemory));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
+        lp.topMargin = dp(24);
+        root.addView(card, lp);
+        setContentView(root);
+    }
+
+    private void showPlugins() {
+        LinearLayout root = screen("Plugins", this::showCustomize);
         LinearLayout list = new LinearLayout(this);
         list.setOrientation(LinearLayout.VERTICAL);
-        list.setVisibility(all.isChecked() ? View.GONE : View.VISIBLE);
-        root.addView(list);
-        all.setOnCheckedChangeListener((b, on) -> {
-            prefs.edit().putBoolean("pluginsAll", on).apply();
-            list.setVisibility(on ? View.GONE : View.VISIBLE);
-        });
-        Set<String> chosen = new HashSet<>(prefs.getStringSet("plugins", new HashSet<>()));
-        PackageManager pm = getPackageManager();
-        List<ResolveInfo> apps = pm.queryIntentActivities(new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER), 0);
-        Collections.sort(apps, (a, b) -> a.loadLabel(pm).toString().compareToIgnoreCase(b.loadLabel(pm).toString()));
-        for (ResolveInfo r : apps) {
-            String pkg = r.activityInfo.packageName;
-            CheckBox box = new CheckBox(this);
-            box.setText(r.loadLabel(pm));
-            box.setChecked(chosen.contains(pkg));
-            box.setOnCheckedChangeListener((b, on) -> {
-                if (on) chosen.add(pkg); else chosen.remove(pkg);
-                prefs.edit().putStringSet("plugins", new HashSet<>(chosen)).apply();
-            });
-            list.addView(box);
-        }
-        button(root, "Done", this::showSettings);
         ScrollView sv = new ScrollView(this);
-        sv.addView(root);
-        setContentView(sv);
+        sv.addView(list);
+        root.addView(sv, new LinearLayout.LayoutParams(-1, 0, 1));
+        EditText search = new EditText(this);
+        search.setHint("Search plugins");
+        search.setSingleLine(true);
+        search.setTextColor(0xFFFFFFFF);
+        search.setHintTextColor(0xFF9A9A9A);
+        search.setPadding(dp(20), dp(12), dp(20), dp(12));
+        search.setBackground(shape(0xFF282828, dp(40), false));
+        root.addView(search);
+        Runnable[] build = new Runnable[1];
+        build[0] = () -> {
+            list.removeAllViews();
+            String f = search.getText().toString().trim().toLowerCase(Locale.US);
+            Set<String> added = addedSet();
+            if (f.isEmpty()) {
+                list.addView(text("Installed  \u203A", 15, 0xFF9A9A9A));
+                LinearLayout icons = new LinearLayout(this);
+                icons.setPadding(0, dp(12), 0, dp(12));
+                for (String[] c : CATALOG) {
+                    if (!added.contains(c[2]) || !installed(c[2])) continue;
+                    View v = iconFor(c[0], c[2], dp(48));
+                    ((LinearLayout.LayoutParams) v.getLayoutParams()).rightMargin = dp(12);
+                    icons.addView(v);
+                }
+                HorizontalScrollView hs = new HorizontalScrollView(this);
+                hs.addView(icons);
+                list.addView(hs);
+            }
+            String cat = "";
+            for (String[] c : CATALOG) {
+                if (!f.isEmpty() && !(c[0] + " " + c[1]).toLowerCase(Locale.US).contains(f)) continue;
+                if (f.isEmpty() && !c[3].equals(cat)) {
+                    cat = c[3];
+                    TextView h = text(cat + "  \u203A", 15, 0xFF9A9A9A);
+                    h.setPadding(0, dp(20), 0, dp(8));
+                    list.addView(h);
+                }
+                list.addView(pluginRow(c, added.contains(c[2]), build[0]));
+            }
+        };
+        search.addTextChangedListener(new TextWatcher() {
+            @Override public void afterTextChanged(Editable e) { build[0].run(); }
+            @Override public void beforeTextChanged(CharSequence a, int b, int c, int d) { }
+            @Override public void onTextChanged(CharSequence a, int b, int c, int d) { }
+        });
+        build[0].run();
+        setContentView(root);
+    }
+
+    private LinearLayout pluginRow(String[] c, boolean added, Runnable refresh) {
+        LinearLayout r = new LinearLayout(this);
+        r.setGravity(Gravity.CENTER_VERTICAL);
+        r.setPadding(0, dp(10), 0, dp(10));
+        r.addView(iconFor(c[0], c[2], dp(48)));
+        LinearLayout names = new LinearLayout(this);
+        names.setOrientation(LinearLayout.VERTICAL);
+        names.setPadding(dp(14), 0, dp(8), 0);
+        names.addView(text(c[0], 17, 0xFFFFFFFF));
+        names.addView(text(installed(c[2]) ? c[1] : c[1] + " (not installed)", 13, 0xFF9A9A9A));
+        r.addView(names, new LinearLayout.LayoutParams(0, -2, 1));
+        boolean have = installed(c[2]);
+        TextView action = text(!have ? "Get" : added ? "\u2713" : "+", 26, added && have ? 0xFF2FB4FF : 0xFFFFFFFF);
+        action.setPadding(dp(14), dp(6), dp(6), dp(6));
+        action.setOnClickListener(v -> {
+            if (!have) {
+                try { startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse("market://details?id=" + c[2]))); }
+                catch (Exception e) { startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse("https://play.google.com/store/apps/details?id=" + c[2]))); }
+                return;
+            }
+            Set<String> set = addedSet();
+            if (!set.remove(c[2])) set.add(c[2]);
+            prefs.edit().putStringSet("plugins2", set).apply();
+            refresh.run();
+        });
+        r.addView(action);
+        return r;
+    }
+
+    private void showMemory() {
+        LinearLayout root = screen("Memory", this::showCustomize);
+        LinearLayout body = new LinearLayout(this);
+        body.setOrientation(LinearLayout.VERTICAL);
+        body.addView(text("What Megent remembers about you", 16, 0xFFFFFFFF));
+        EditText facts = new EditText(this);
+        facts.setMinLines(4);
+        facts.setGravity(Gravity.TOP);
+        facts.setHint("Example: My name is ... I am studying ...");
+        facts.setHintTextColor(0xFF9A9A9A);
+        facts.setTextColor(0xFFFFFFFF);
+        facts.setBackground(shape(0xFF282828, dp(16), false));
+        facts.setPadding(dp(16), dp(12), dp(16), dp(12));
+        facts.setText(prefs.getString("facts", ""));
+        body.addView(facts);
+        Switch mem = toggle(body, "Remember our chats", "memory");
+        button(body, "Save", () -> {
+            prefs.edit().putString("facts", facts.getText().toString().trim()).putBoolean("memory", mem.isChecked()).apply();
+            showCustomize();
+        });
+        button(body, "Delete saved chat", () -> {
+            history = new JSONArray();
+            prefs.edit().remove("history").apply();
+            showCustomize();
+        });
+        ScrollView sv = new ScrollView(this);
+        sv.addView(body);
+        root.addView(sv);
+        setContentView(root);
     }
 
     private TextView barIcon(String text, int size) {
@@ -544,7 +774,7 @@ public class MainActivity extends Activity {
     }
 
     @Override public void onBackPressed() {
-        if (inSettings) showHome(); else super.onBackPressed();
+        if (inSettings) { if (backAction != null) backAction.run(); else showHome(); } else super.onBackPressed();
     }
 
     private void toast(String text) { Toast.makeText(this, text, Toast.LENGTH_SHORT).show(); }
@@ -681,9 +911,8 @@ public class MainActivity extends Activity {
         for (ResolveInfo r : getPackageManager().queryIntentActivities(main, 0)) {
             String label = r.loadLabel(getPackageManager()).toString();
             if (label.replace(" ", "").equalsIgnoreCase(name.replace(" ", ""))) {
-                if (!prefs.getBoolean("pluginsAll", true)
-                        && !prefs.getStringSet("plugins", new HashSet<>()).contains(r.activityInfo.packageName)) {
-                    reply(label + " is not connected. Turn it on in Settings, Plugins.");
+                if (!allowed(r.activityInfo.packageName)) {
+                    reply(label + " is not connected. Turn it on in Settings, Customize, Plugins.");
                     return;
                 }
                 reply("Opening " + label);
