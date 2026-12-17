@@ -1,6 +1,9 @@
 package com.megent.app;
 
 import android.app.Activity;
+import android.content.ContentValues;
+import android.graphics.BitmapFactory;
+import android.os.Environment;
 import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.text.Editable;
@@ -393,12 +396,21 @@ public class MainActivity extends Activity {
             menu.getMenu().add(0, 2, 1, "\uD83D\uDDBC  Photos");
             menu.getMenu().add(0, 3, 2, "\uD83D\uDCCE  Files");
             menu.getMenu().add(0, 4, 3, "\uD83D\uDD0C  Plugins");
+            menu.getMenu().add(0, 6, 5, "\uD83C\uDFA8  Create image");
+            menu.getMenu().add(0, 7, 6, "\uD83D\uDCC4  Create document");
+            menu.getMenu().add(0, 8, 7, "\uD83E\uDD16  Agent task");
             menu.getMenu().add(0, 5, 4, "\uD83E\uDDE0  Think harder" + (prefs.getBoolean("think", false) ? " (on)" : ""));
             menu.setOnMenuItemClickListener(item -> {
                 if (item.getItemId() == 1) startActivityForResult(new Intent(MediaStore.ACTION_IMAGE_CAPTURE), CAMERA);
                 else if (item.getItemId() == 2) pick("image/*", new String[] {"image/*"});
                 else if (item.getItemId() == 3) pick("*/*", new String[] {"application/pdf", "text/*", "application/json"});
                 else if (item.getItemId() == 4) showPlugins();
+                else if (item.getItemId() == 6) promptDialog("Describe the image", "A cat flying in space",
+                    t -> { remember("user", "\uD83C\uDFA8 " + t); render(null); generateImage(t); });
+                else if (item.getItemId() == 7) promptDialog("What should I write?", "A resume for a fresher",
+                    t -> { remember("user", "\uD83D\uDCC4 " + t); render(null); createDocument("document", t); });
+                else if (item.getItemId() == 8) promptDialog("What should I do?", "Set an alarm for 6 AM and open YouTube",
+                    t -> { remember("user", "\uD83E\uDD16 " + t); render(null); runAgent(t); });
                 else {
                     boolean on = !prefs.getBoolean("think", false);
                     prefs.edit().putBoolean("think", on).apply();
@@ -858,6 +870,280 @@ public class MainActivity extends Activity {
         setContentView(root);
     }
 
+    // ---------- generate: images, documents, task agent ----------
+
+    private static final String IMAGE_MODEL = "gemini-3.1-flash-image";
+    private static final String IMAGE_FALLBACK = "gemini-3.1-flash-lite-image";
+    private static final Pattern IMAGE = Pattern.compile(
+        "^(?:draw|paint|imagine|(?:generate|create|make)\\s+(?:an?\\s+)?(?:image|picture|photo)(?:\\s+of)?)\\s+(.+)$",
+        Pattern.CASE_INSENSITIVE | Pattern.DOTALL);
+    private static final Pattern DOC = Pattern.compile(
+        "^(?:write|create|make)\\s+(?:me\\s+)?(?:an?\\s+)?(document|essay|letter|resume|report|email|code|file|notes)\\s*(?:about|on|for|of|to)?\\s*(.+)$",
+        Pattern.CASE_INSENSITIVE | Pattern.DOTALL);
+
+    private boolean special(String heard) {
+        Matcher m = IMAGE.matcher(heard);
+        if (m.matches()) { generateImage(m.group(1).trim()); return true; }
+        m = DOC.matcher(heard);
+        if (m.matches()) { createDocument(m.group(1).toLowerCase(Locale.US), m.group(2).trim()); return true; }
+        if (heard.toLowerCase(Locale.US).startsWith("agent ")) { runAgent(heard.substring(6).trim()); return true; }
+        return false;
+    }
+
+    private void promptDialog(String title, String hint, java.util.function.Consumer<String> done) {
+        EditText in = new EditText(this);
+        in.setHint(hint);
+        new AlertDialog.Builder(this).setTitle(title).setView(in)
+            .setPositiveButton("Go", (d, w) -> {
+                String t = in.getText().toString().trim();
+                if (!t.isEmpty()) done.accept(t);
+            })
+            .setNegativeButton("Cancel", null).show();
+    }
+
+    private String friendly(String raw) {
+        String m = String.valueOf(raw);
+        if (m.contains("503") || m.contains("429")) return "Google's AI is busy, or your free limit is used up. Try again in a minute.";
+        if (m.contains("400") || m.contains("403")) return "Google didn't accept that. Check your API key, or this feature may not be on your plan.";
+        return "Something went wrong. " + m;
+    }
+
+    private void rememberImage(String path, String caption) {
+        try {
+            history.put(new JSONObject().put("role", "model").put("text", caption).put("img", path));
+            while (history.length() > KEEP) history.remove(0);
+        } catch (JSONException ignored) { }
+        if (prefs.getBoolean("memory", true)) saveConvos();
+    }
+
+    private String saveImage(byte[] bytes, String mime) throws Exception {
+        String ext = mime.contains("jpeg") ? "jpg" : "png";
+        long now = System.currentTimeMillis();
+        File f = new File(getFilesDir(), "img_" + now + "." + ext);
+        try (FileOutputStream out = new FileOutputStream(f)) { out.write(bytes); }
+        try { // a copy in the Gallery
+            ContentValues v = new ContentValues();
+            v.put(MediaStore.Images.Media.DISPLAY_NAME, "Megent-" + now + "." + ext);
+            v.put(MediaStore.Images.Media.MIME_TYPE, mime.contains("jpeg") ? "image/jpeg" : "image/png");
+            v.put(MediaStore.Images.Media.RELATIVE_PATH, "Pictures/Megent");
+            Uri u = getContentResolver().insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, v);
+            if (u != null) try (OutputStream o = getContentResolver().openOutputStream(u)) { o.write(bytes); }
+        } catch (Exception ignored) { }
+        return f.getPath();
+    }
+
+    private void generateImage(String prompt) {
+        String apiKey = prefs.getString("key", "");
+        if (apiKey.isEmpty()) { reply("Please add your Gemini API key in Settings."); return; }
+        busy = true;
+        render("Drawing your image...");
+        new Thread(() -> {
+            String[] out = new String[2]; // path, error
+            for (String model : new String[] {IMAGE_MODEL, IMAGE_FALLBACK}) {
+                try {
+                    JSONObject body = new JSONObject()
+                        .put("contents", new JSONArray().put(turn("user", prompt)))
+                        .put("generationConfig", new JSONObject().put("responseModalities", new JSONArray().put("TEXT").put("IMAGE")));
+                    JSONArray parts = post(model, apiKey, body);
+                    for (int i = 0; i < parts.length() && out[0] == null; i++) {
+                        JSONObject d = parts.getJSONObject(i).optJSONObject("inlineData");
+                        if (d == null) d = parts.getJSONObject(i).optJSONObject("inline_data");
+                        if (d == null) continue;
+                        byte[] bytes = Base64.decode(d.getString("data"), Base64.DEFAULT);
+                        out[0] = saveImage(bytes, d.optString("mimeType", d.optString("mime_type", "image/png")));
+                    }
+                    if (out[0] != null) break;
+                    out[1] = "No image came back. Try different words.";
+                } catch (Exception e) { out[1] = friendly(e.getMessage()); }
+            }
+            runOnUiThread(() -> {
+                busy = false;
+                if (out[0] != null) { rememberImage(out[0], "Here's your image \uD83C\uDFA8"); render(null); speak("Here is your image."); }
+                else reply("I couldn't draw that. " + out[1]);
+            });
+        }).start();
+    }
+
+    private String saveDocument(String kind, String topic, String content) {
+        try {
+            String slug = topic.replaceAll("[^A-Za-z0-9]+", "-");
+            if (slug.length() > 24) slug = slug.substring(0, 24);
+            String name = "Megent-" + kind + "-" + slug + "-" + (System.currentTimeMillis() % 100000) + ".txt";
+            ContentValues v = new ContentValues();
+            v.put(MediaStore.Downloads.DISPLAY_NAME, name);
+            v.put(MediaStore.Downloads.MIME_TYPE, "text/plain");
+            v.put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS);
+            Uri u = getContentResolver().insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, v);
+            if (u == null) return null;
+            try (OutputStream o = getContentResolver().openOutputStream(u)) { o.write(content.getBytes("UTF-8")); }
+            return name;
+        } catch (Exception e) { return null; }
+    }
+
+    private void createDocument(String kind, String topic) {
+        String apiKey = prefs.getString("key", "");
+        if (apiKey.isEmpty()) { reply("Please add your Gemini API key in Settings."); return; }
+        busy = true;
+        render("Writing your " + kind + "...");
+        new Thread(() -> {
+            String[] out = new String[3]; // text, saved name, error
+            try {
+                String ask = "Write a complete, well-structured " + kind + " about: " + topic
+                    + ". Output only the " + kind + " as plain text, with no markdown symbols such as ** or #. Use the language of the request.";
+                JSONObject body = new JSONObject().put("contents", new JSONArray().put(turn("user", ask)));
+                out[0] = text(post(CHAT_MODEL, apiKey, body));
+                out[1] = saveDocument(kind, topic, out[0]);
+            } catch (Exception e) { out[2] = friendly(e.getMessage()); }
+            runOnUiThread(() -> {
+                busy = false;
+                if (out[0] == null) { reply(out[2]); return; }
+                remember("model", out[0] + (out[1] == null ? "" : "\n\n\uD83D\uDCC4 Saved in Downloads: " + out[1]));
+                render(null);
+                speak("Your " + kind + " is ready.");
+            });
+        }).start();
+    }
+
+    private void runAgent(String goal) {
+        String apiKey = prefs.getString("key", "");
+        if (apiKey.isEmpty()) { reply("Please add your Gemini API key in Settings."); return; }
+        busy = true;
+        render("Planning...");
+        new Thread(() -> {
+            JSONArray[] plan = new JSONArray[1];
+            String[] error = new String[1];
+            try {
+                String ask = "Turn this goal into at most 6 steps using ONLY these actions, as a JSON array:\n"
+                    + "{\"action\":\"alarm\",\"hour\":0-23,\"minute\":0-59}\n{\"action\":\"timer\",\"seconds\":1-86400}\n"
+                    + "{\"action\":\"torch\",\"on\":true or false}\n{\"action\":\"open_app\",\"name\":\"app name\"}\n"
+                    + "{\"action\":\"search_youtube\",\"query\":\"text\"}\n{\"action\":\"navigate\",\"place\":\"text\"}\n"
+                    + "{\"action\":\"reminder\",\"text\":\"text\"}\n{\"action\":\"say\",\"text\":\"short message\"}\n"
+                    + "If the goal needs anything else, return an empty array.\nGoal: " + goal
+                    + "\nThe phone's time is " + new Date() + ".";
+                JSONObject body = new JSONObject()
+                    .put("contents", new JSONArray().put(turn("user", ask)))
+                    .put("generationConfig", new JSONObject().put("responseMimeType", "application/json"));
+                String out = text(post(CHAT_MODEL, apiKey, body)).trim().replaceAll("^```(?:json)?\\s*|\\s*```$", "");
+                plan[0] = out.startsWith("{") ? new JSONObject(out).optJSONArray("steps") : new JSONArray(out);
+            } catch (Exception e) { error[0] = friendly(e.getMessage()); }
+            runOnUiThread(() -> {
+                busy = false;
+                render(null);
+                if (plan[0] == null || plan[0].length() == 0) {
+                    reply(error[0] != null ? error[0] : "I can't do that with the actions I have yet. I can set alarms and timers, use the torch, open apps, search YouTube, navigate and add reminders.");
+                } else confirmPlan(plan[0]);
+            });
+        }).start();
+    }
+
+    private String describe(JSONObject s) {
+        switch (s.optString("action")) {
+            case "alarm": return String.format(Locale.US, "Set an alarm for %02d:%02d", s.optInt("hour"), s.optInt("minute"));
+            case "timer": return "Start a " + s.optInt("seconds") + " second timer";
+            case "torch": return "Turn the torch " + (s.optBoolean("on", true) ? "on" : "off");
+            case "open_app": return "Open " + s.optString("name");
+            case "search_youtube": return "Search YouTube for " + s.optString("query");
+            case "navigate": return "Navigate to " + s.optString("place");
+            case "reminder": return "Add a reminder: " + s.optString("text");
+            case "say": return "Say: " + s.optString("text");
+            default: return null;
+        }
+    }
+
+    private void confirmPlan(JSONArray plan) {
+        StringBuilder lines = new StringBuilder();
+        for (int i = 0; i < plan.length(); i++) {
+            String d = describe(plan.optJSONObject(i) == null ? new JSONObject() : plan.optJSONObject(i));
+            if (d != null) lines.append(i + 1).append(". ").append(d).append("\n");
+        }
+        if (lines.length() == 0) { reply("I couldn't turn that into steps I can do."); return; }
+        new AlertDialog.Builder(this).setTitle("Megent plans to:").setMessage(lines.toString())
+            .setPositiveButton("Run", (d, w) -> executePlan(plan))
+            .setNegativeButton("Cancel", (d, w) -> reply("Okay, I won't do that."))
+            .show();
+    }
+
+    private Intent appIntent(String name) {
+        PackageManager pm = getPackageManager();
+        for (ResolveInfo r : pm.queryIntentActivities(new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER), 0)) {
+            if (r.loadLabel(pm).toString().replace(" ", "").equalsIgnoreCase(name.replace(" ", ""))
+                    && allowed(r.activityInfo.packageName)) return pm.getLaunchIntentForPackage(r.activityInfo.packageName);
+        }
+        return null;
+    }
+
+    private boolean setTorch(boolean on) {
+        try {
+            CameraManager cm = (CameraManager) getSystemService(CAMERA_SERVICE);
+            for (String id : cm.getCameraIdList()) {
+                if (Boolean.TRUE.equals(cm.getCameraCharacteristics(id).get(CameraCharacteristics.FLASH_INFO_AVAILABLE))) {
+                    cm.setTorchMode(id, on);
+                    return true;
+                }
+            }
+        } catch (Exception ignored) { }
+        return false;
+    }
+
+    private void executePlan(JSONArray plan) {
+        StringBuilder report = new StringBuilder("Done:\n");
+        Intent screen = null;
+        String screenText = null;
+        int skipped = 0, steps = 0;
+        for (int i = 0; i < plan.length(); i++) {
+            JSONObject s = plan.optJSONObject(i);
+            String d = s == null ? null : describe(s);
+            if (d == null) continue;
+            Intent ui = null;
+            boolean ok = true;
+            switch (s.optString("action")) {
+                case "alarm": {
+                    int h = s.optInt("hour"), mn = s.optInt("minute");
+                    if (h < 0 || h > 23 || mn < 0 || mn > 59) { ok = false; break; }
+                    try { startActivity(new Intent(AlarmClock.ACTION_SET_ALARM).putExtra(AlarmClock.EXTRA_HOUR, h)
+                        .putExtra(AlarmClock.EXTRA_MINUTES, mn).putExtra(AlarmClock.EXTRA_SKIP_UI, true)); }
+                    catch (Exception e) { ok = false; }
+                    break;
+                }
+                case "timer": {
+                    int sec = s.optInt("seconds");
+                    if (sec < 1 || sec > 86400) { ok = false; break; }
+                    try { startActivity(new Intent(AlarmClock.ACTION_SET_TIMER).putExtra(AlarmClock.EXTRA_LENGTH, sec)
+                        .putExtra(AlarmClock.EXTRA_SKIP_UI, true)); }
+                    catch (Exception e) { ok = false; }
+                    break;
+                }
+                case "torch": ok = setTorch(s.optBoolean("on", true)); break;
+                case "say": break;
+                case "open_app": ui = appIntent(s.optString("name")); ok = ui != null; break;
+                case "search_youtube":
+                    ui = new Intent(Intent.ACTION_VIEW, Uri.parse("https://www.youtube.com/results?search_query=" + Uri.encode(s.optString("query"))));
+                    break;
+                case "navigate": ui = new Intent(Intent.ACTION_VIEW, Uri.parse("geo:0,0?q=" + Uri.encode(s.optString("place")))); break;
+                case "reminder":
+                    ui = new Intent(Intent.ACTION_INSERT).setData(CalendarContract.Events.CONTENT_URI)
+                        .putExtra(CalendarContract.Events.TITLE, s.optString("text"));
+                    break;
+                default: ok = false;
+            }
+            if (!ok) { report.append("\u2717 ").append(d).append(" (couldn't)\n"); continue; }
+            steps++;
+            if (ui != null) {
+                if (screen != null) { skipped++; report.append("- skipped: ").append(screenText).append("\n"); }
+                screen = ui;
+                screenText = d;
+            } else report.append("\u2713 ").append(d).append("\n");
+        }
+        if (screen != null) report.append("\u2713 ").append(screenText).append("\n");
+        if (skipped > 0) report.append("Only one app screen can open at a time, so ").append(skipped).append(" step(s) were skipped.");
+        remember("model", report.toString().trim());
+        render(null);
+        speak(steps > 0 ? "Done." : "I couldn't do those steps.");
+        if (screen != null) {
+            try { startActivity(screen); } catch (Exception e) { toast("I couldn't open that."); }
+        }
+    }
+
     private TextView barIcon(String text, int size) {
         TextView t = new TextView(this);
         t.setText(text);
@@ -924,6 +1210,21 @@ public class MainActivity extends Activity {
                 lp.topMargin = dp(16);
                 chatBox.addView(u, lp);
             } else {
+                String img = m.optString("img", "");
+                if (!img.isEmpty()) {
+                    BitmapFactory.Options o = new BitmapFactory.Options();
+                    o.inSampleSize = 2;
+                    Bitmap bmp = BitmapFactory.decodeFile(img, o);
+                    if (bmp != null) {
+                        ImageView iv = new ImageView(this);
+                        iv.setImageBitmap(bmp);
+                        iv.setAdjustViewBounds(true);
+                        iv.setOnClickListener(v -> toast("Also saved in Gallery, Megent folder"));
+                        LinearLayout.LayoutParams ip = new LinearLayout.LayoutParams(-1, -2);
+                        ip.topMargin = dp(14);
+                        chatBox.addView(iv, ip);
+                    }
+                }
                 TextView a = text(t, 18, 0xFFFFFFFF);
                 a.setTextIsSelectable(true);
                 a.setPadding(dp(4), dp(14), dp(4), dp(4));
@@ -1025,6 +1326,7 @@ public class MainActivity extends Activity {
             reply("సరే, గుర్తుంచుకుంటాను.");
         }
         else if (attachment != null) ask();
+        else if (special(heard.trim())) { }
         else if (t.startsWith("open ")) openApp(t.substring(5));
         else if (t.endsWith(" open cheyyi") || t.endsWith(" open chey")) openApp(t.substring(0, t.lastIndexOf(" open ")));
         else if (t.startsWith("search youtube for "))
