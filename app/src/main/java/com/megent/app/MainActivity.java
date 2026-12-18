@@ -67,9 +67,9 @@ import java.util.regex.Pattern;
 
 public class MainActivity extends Activity {
     // Change these if Google retires a model.
-    private static final String CHAT_MODEL = "gemini-3.8-flash";
-    private static final String FALLBACK_MODEL = "gemini-3.5-flash-lite";
-    private static final String VOICE_MODEL = "gemini-3.8-flash-lite-tts";
+    private static final String CHAT_MODEL = "gemini-3.1-flash-lite";
+    private static final String FALLBACK_MODEL = "gemini-3.5-flash";
+    private static final String VOICE_MODEL = "gemini-3.1-flash-tts-preview";
     private static final String BOY_VOICE = "Puck";
     private static final String RULES = "You are Megent, a warm and friendly male voice assistant. "
         + "Explain things simply with everyday examples. Keep answers under 80 words unless the user asks for more or for code. "
@@ -444,7 +444,8 @@ public class MainActivity extends Activity {
         Spinner agent = spinner(root, AGENTS, prefs.getInt("agent", 0));
         Switch wakeSwitch = toggle(root, "Listen for Hey Megent on the face screen", "wake");
         Switch bgSwitch = toggle(root, "Always listen, even on lock and home screen", "bg");
-        Switch web = toggle(root, "Web search (may use more of your free limit)", "web");
+        Switch web = toggle(root, "Web search (slower, uses more free limit)", "web");
+        web.setChecked(prefs.getBoolean("web", false));
         Switch boy = toggle(root, "Natural boy voice (uses your API key)", "boyVoice");
         Switch memory = toggle(root, "Memory (remember our chats)", "memory");
 
@@ -505,7 +506,8 @@ public class MainActivity extends Activity {
 
     private void applyVoice() {
         String[] code = LANGUAGE_CODES[language()].split("-");
-        tts.setLanguage(new Locale(code[0], code[1]));
+        int lang = tts.setLanguage(new Locale(code[0], code[1]));
+        if (lang == TextToSpeech.LANG_MISSING_DATA || lang == TextToSpeech.LANG_NOT_SUPPORTED) tts.setLanguage(new Locale("en", "IN"));
         for (Voice v : phoneVoices())
             if (v.getName().equals(prefs.getString("voice", ""))) tts.setVoice(v);
     }
@@ -873,7 +875,7 @@ public class MainActivity extends Activity {
     // ---------- generate: images, documents, task agent ----------
 
     private static final String IMAGE_MODEL = "gemini-3.1-flash-image";
-    private static final String IMAGE_FALLBACK = "gemini-3.1-flash-lite-image";
+    private static final String IMAGE_FALLBACK = "gemini-2.5-flash-image";
     private static final Pattern IMAGE = Pattern.compile(
         "^(?:draw|paint|imagine|(?:generate|create|make)\\s+(?:an?\\s+)?(?:image|picture|photo)(?:\\s+of)?)\\s+(.+)$",
         Pattern.CASE_INSENSITIVE | Pattern.DOTALL);
@@ -959,7 +961,7 @@ public class MainActivity extends Activity {
             runOnUiThread(() -> {
                 busy = false;
                 if (out[0] != null) { rememberImage(out[0], "Here's your image \uD83C\uDFA8"); render(null); speak("Here is your image."); }
-                else reply("I couldn't draw that. " + out[1]);
+                else reply("I couldn't draw that. " + out[1] + " Image creation usually needs a Google API key with billing turned on. The free plan often blocks it.");
             });
         }).start();
     }
@@ -1471,7 +1473,7 @@ public class MainActivity extends Activity {
                 .put("systemInstruction", new JSONObject().put("parts", new JSONArray().put(new JSONObject().put("text", rules))))
                 .put("contents", contents);
         } catch (JSONException e) { reply("Something went wrong."); return; }
-        boolean web = prefs.getBoolean("web", true);
+        boolean web = prefs.getBoolean("web", false);
         String file = attachment == null ? null : attachmentName;
         attachment = null;
         busy = true;
@@ -1481,11 +1483,11 @@ public class MainActivity extends Activity {
             try {
                 if (web) body.put("tools", new JSONArray().put(new JSONObject().put("google_search", new JSONObject())));
                 try {
-                    answer = text(post(CHAT_MODEL, apiKey, body));
+                    answer = text(post(prefs.getBoolean("think", false) ? FALLBACK_MODEL : CHAT_MODEL, apiKey, body));
                 } catch (Exception e) {
                     if (!web) throw e;
                     body.remove("tools");
-                    answer = "(Web search didn't work, so this may be out of date.) " + text(post(CHAT_MODEL, apiKey, body));
+                    answer = "(Web search didn't work, so this may be out of date.) " + text(post(prefs.getBoolean("think", false) ? FALLBACK_MODEL : CHAT_MODEL, apiKey, body));
                 }
             } catch (Exception e) {
                 String m = String.valueOf(e.getMessage());
@@ -1514,7 +1516,8 @@ public class MainActivity extends Activity {
 
     /** Returns the parts of the first answer. */
     private JSONArray post(String model, String apiKey, JSONObject body) throws Exception {
-        String[] tries = model.equals(CHAT_MODEL) ? new String[] {model, model, FALLBACK_MODEL} : new String[] {model};
+        String[] tries = model.equals(CHAT_MODEL) ? new String[] {model, model, FALLBACK_MODEL}
+            : model.equals(FALLBACK_MODEL) ? new String[] {model, model} : new String[] {model};
         Exception last = null;
         for (int i = 0; i < tries.length; i++) {
             try { return postOnce(tries[i], apiKey, body); }
@@ -1577,13 +1580,20 @@ public class MainActivity extends Activity {
         new Thread(() -> {
             try {
                 JSONObject body = new JSONObject()
-                    .put("contents", new JSONArray().put(new JSONObject().put("role", "user").put("parts", new JSONArray()
-                        .put(new JSONObject().put("text", text)
-                            .put("speech_metadata", new JSONObject().put("style", "cute, cheerful little robot boy"))))))
+                    .put("contents", new JSONArray().put(turn("user", "Say this warmly and cheerfully, like a cute friendly little boy: " + text)))
                     .put("generationConfig", new JSONObject()
                         .put("responseModalities", new JSONArray().put("AUDIO"))
-                        .put("speechConfig", new JSONObject().put("voiceConfig", new JSONObject().put("voice", BOY_VOICE))));
-                byte[] audio = Base64.decode(post(VOICE_MODEL, apiKey, body).getJSONObject(0).getJSONObject("inlineData").getString("data"), Base64.DEFAULT);
+                        .put("speechConfig", new JSONObject().put("voiceConfig", new JSONObject()
+                            .put("prebuiltVoiceConfig", new JSONObject().put("voiceName", BOY_VOICE)))));
+                JSONArray parts = post(VOICE_MODEL, apiKey, body);
+                String b64 = null;
+                for (int i = 0; i < parts.length() && b64 == null; i++) {
+                    JSONObject d = parts.getJSONObject(i).optJSONObject("inlineData");
+                    if (d == null) d = parts.getJSONObject(i).optJSONObject("inline_data");
+                    if (d != null) b64 = d.getString("data");
+                }
+                if (b64 == null) throw new Exception("no audio");
+                byte[] audio = Base64.decode(b64, Base64.DEFAULT);
                 File file = new File(getCacheDir(), "reply.wav");
                 try (FileOutputStream out = new FileOutputStream(file)) { out.write(wav(audio)); }
                 runOnUiThread(() -> {
@@ -1600,7 +1610,7 @@ public class MainActivity extends Activity {
             } catch (Exception e) {
                 runOnUiThread(() -> {
                     if (id != speechId) return;
-                    toast("Using phone voice");
+                    toast("Boy voice failed (" + e.getMessage() + "). Using phone voice.");
                     phoneSpeak(text);
                 });
             }
