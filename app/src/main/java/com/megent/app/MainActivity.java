@@ -101,6 +101,7 @@ public class MainActivity extends Activity {
     private LinearLayout chatBox;
     private boolean inSettings, busy;
     static volatile boolean visible;
+    private boolean langMissing;
     private FaceView face;
     private SpeechRecognizer recognizer;
     private boolean hearing, resumed;
@@ -123,6 +124,7 @@ public class MainActivity extends Activity {
         tts = new TextToSpeech(this, status -> {
             if (status != TextToSpeech.SUCCESS) return;
             tts.setPitch(1.4f); // small robot boy
+            tts.setSpeechRate(1.1f);
             applyVoice();
         });
         tts.setOnUtteranceProgressListener(new UtteranceProgressListener() {
@@ -446,7 +448,8 @@ public class MainActivity extends Activity {
         Switch bgSwitch = toggle(root, "Always listen, even on lock and home screen", "bg");
         Switch web = toggle(root, "Web search (slower, uses more free limit)", "web");
         web.setChecked(prefs.getBoolean("web", false));
-        Switch boy = toggle(root, "Natural boy voice (uses your API key)", "boyVoice");
+        Switch boy = toggle(root, "Google boy voice (natural, but slower)", "boyVoice2");
+        boy.setChecked(prefs.getBoolean("boyVoice2", false));
         Switch memory = toggle(root, "Memory (remember our chats)", "memory");
 
         label(root, "What Megent remembers about you");
@@ -458,7 +461,7 @@ public class MainActivity extends Activity {
 
         button(root, "Save", () -> {
             prefs.edit().putString("key", key.getText().toString().trim())
-                .putBoolean("boyVoice", boy.isChecked())
+                .putBoolean("boyVoice2", boy.isChecked())
                 .putBoolean("web", web.isChecked())
                 .putBoolean("wake", wakeSwitch.isChecked())
                 .putBoolean("bg", bgSwitch.isChecked())
@@ -502,7 +505,8 @@ public class MainActivity extends Activity {
     private void applyVoice() {
         String[] code = LANGUAGE_CODES[language()].split("-");
         int lang = tts.setLanguage(new Locale(code[0], code[1]));
-        if (lang == TextToSpeech.LANG_MISSING_DATA || lang == TextToSpeech.LANG_NOT_SUPPORTED) tts.setLanguage(new Locale("en", "IN"));
+        langMissing = lang == TextToSpeech.LANG_MISSING_DATA || lang == TextToSpeech.LANG_NOT_SUPPORTED;
+        if (langMissing) tts.setLanguage(new Locale("en", "IN"));
         for (Voice v : phoneVoices())
             if (v.getName().equals(prefs.getString("voice", ""))) tts.setVoice(v);
     }
@@ -1458,6 +1462,8 @@ public class MainActivity extends Activity {
             }
             String facts = prefs.getString("facts", "");
             String rules = RULES + LANGUAGE_RULES[language()] + AGENT_RULES[prefs.getInt("agent", 0)];
+            if (langMissing) rules += " Reply only in simple English, because this phone has no voice for the chosen language.";
+            if (voiceMode()) rules += " Keep it under 35 words, like a quick spoken reply.";
             rules += " The time on the user's phone is " + new Date() + ".";
             if (prefs.getBoolean("think", false)) rules += " Think carefully and step by step before answering.";
             rules += " Start every reply with one mood tag that fits it: [neutral] [happy] [sad] [surprised] [love] or [angry].";
@@ -1570,7 +1576,7 @@ public class MainActivity extends Activity {
         speakingUntil = SystemClock.uptimeMillis() + 60000;
         stopWake();
         String apiKey = prefs.getString("key", "");
-        if (apiKey.isEmpty() || !prefs.getBoolean("boyVoice", true)) { phoneSpeak(text); return; }
+        if (apiKey.isEmpty() || !prefs.getBoolean("boyVoice2", false)) { phoneSpeak(text); return; }
         int id = speechId;
         new Thread(() -> {
             try {
