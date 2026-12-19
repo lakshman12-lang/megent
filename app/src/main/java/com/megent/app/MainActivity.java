@@ -483,11 +483,6 @@ public class MainActivity extends Activity {
             })
             .setNegativeButton("Cancel", null).show());
         button(root, "Customize", this::showCustomize);
-        button(root, "Attach APK and install", () -> {
-            Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE);
-            i.setType("application/vnd.android.package-archive");
-            startActivityForResult(i, PICK_APK);
-        });
 
         ScrollView s = new ScrollView(this);
         s.addView(root);
