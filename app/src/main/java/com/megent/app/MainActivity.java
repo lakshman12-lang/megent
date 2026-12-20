@@ -275,6 +275,7 @@ public class MainActivity extends Activity {
         visible = false;
         handler.removeCallbacks(keepListening);
         stopWake();
+        if (prefs.getBoolean("memory", true)) saveConvos();
         super.onPause();
     }
 
@@ -792,6 +793,11 @@ public class MainActivity extends Activity {
             } catch (JSONException ignored) { }
         }
         JSONObject first = convos.optJSONObject(0);
+        long lastId = prefs.getLong("lastChatId", 0);
+        for (int i = 0; i < convos.length(); i++) {
+            JSONObject c = convos.optJSONObject(i);
+            if (c != null && lastId != 0 && c.optLong("id") == lastId && c.optJSONArray("msgs") != null) { first = c; break; }
+        }
         if (first != null && first.optJSONArray("msgs") != null) { current = first; history = first.optJSONArray("msgs"); }
         else newChat();
     }
@@ -816,7 +822,7 @@ public class MainActivity extends Activity {
                 if (c.optLong("id") != current.optLong("id")) out.put(c);
             }
             convos = out;
-            prefs.edit().putString("convos", convos.toString()).apply();
+            prefs.edit().putString("convos", convos.toString()).putLong("lastChatId", current.optLong("id")).apply();
         } catch (JSONException ignored) { }
     }
 
@@ -846,7 +852,7 @@ public class MainActivity extends Activity {
             title.setOnClickListener(v -> {
                 current = c;
                 history = c.optJSONArray("msgs") == null ? new JSONArray() : c.optJSONArray("msgs");
-                prefs.edit().putBoolean("voiceMode", false).apply();
+                prefs.edit().putBoolean("voiceMode", false).putLong("lastChatId", c.optLong("id")).apply();
                 showHome();
             });
             r.addView(title, new LinearLayout.LayoutParams(0, -2, 1));
