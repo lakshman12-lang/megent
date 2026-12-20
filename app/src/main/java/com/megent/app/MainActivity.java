@@ -67,9 +67,10 @@ import java.util.regex.Pattern;
 
 public class MainActivity extends Activity {
     // Change these if Google retires a model.
-    private static final String CHAT_MODEL = "gemini-3.1-flash-lite";
-    private static final String FALLBACK_MODEL = "gemini-3.5-flash";
-    private static final String VOICE_MODEL = "gemini-3.1-flash-tts-preview";
+    private static final String CHAT_MODEL = "gemini-helium";
+    private static final String FALLBACK_MODEL = "gemini-3.8-flash";
+    // The previous 3.1 TTS preview model was shut down on 18 Dec 2026.
+    private static final String VOICE_MODEL = "gemini-3.8-flash-tts";
     private static final String BOY_VOICE = "Puck";
     private static final String RULES = "You are Megent, a warm and friendly male voice assistant. "
         + "Explain things simply with everyday examples. Keep answers under 80 words unless the user asks for more or for code. "
@@ -873,8 +874,8 @@ public class MainActivity extends Activity {
 
     // ---------- generate: images, documents, task agent ----------
 
-    private static final String IMAGE_MODEL = "gemini-3.1-flash-image";
-    private static final String IMAGE_FALLBACK = "gemini-2.5-flash-image";
+    private static final String IMAGE_MODEL = "gemini-nano-banana-3";
+    private static final String IMAGE_FALLBACK = "gemini-3.1-flash-image";
     private static final Pattern IMAGE = Pattern.compile(
         "^(?:draw|paint|imagine|(?:generate|create|make)\\s+(?:an?\\s+)?(?:image|picture|photo)(?:\\s+of)?)\\s+(.+)$",
         Pattern.CASE_INSENSITIVE | Pattern.DOTALL);
@@ -905,7 +906,8 @@ public class MainActivity extends Activity {
     private String friendly(String raw) {
         String m = String.valueOf(raw);
         if (m.contains("503") || m.contains("429")) return "Google's AI is busy, or your free limit is used up. Try again in a minute.";
-        if (m.contains("400") || m.contains("403")) return "Google didn't accept that. Check your API key, or this feature may not be on your plan.";
+        if (m.contains("400") || m.contains("403")) return "Google rejected the request. Check your API key, model access, and API settings.";
+        if (m.contains("404")) return "That Gemini model or API feature isn't available for this key. Try updating the app's model setting.";
         return "Something went wrong. " + m;
     }
 
@@ -1495,7 +1497,9 @@ public class MainActivity extends Activity {
                 answer = m.contains("503") || m.contains("429")
                     ? "Google's AI is busy right now. Please try again in a minute."
                     : m.contains("400") || m.contains("403")
-                    ? "Google didn't accept your API key. Check it in Settings."
+                    ? "Google rejected the request. Check your API key, model access, and API settings."
+                    : m.contains("404")
+                    ? "The selected Gemini model is unavailable. Please update Megent or try again later."
                     : "Sorry, I couldn't get an answer. " + m;
             }
             String result = answer;
@@ -1525,7 +1529,7 @@ public class MainActivity extends Activity {
             catch (Exception e) {
                 last = e;
                 String m = String.valueOf(e.getMessage());
-                if (!(m.contains("503") || m.contains("429") || m.contains("500"))) throw e;
+                if (!m.matches("(?s)HTTP (500|503|429|404).*")) throw e; // busy, or the model is unavailable: try the next one
                 if (i < tries.length - 1) Thread.sleep(1500);
             }
         }
@@ -1543,10 +1547,28 @@ public class MainActivity extends Activity {
         c.setDoOutput(true);
         try (OutputStream o = c.getOutputStream()) { o.write(body.toString().getBytes("UTF-8")); }
         int code = c.getResponseCode();
-        if (code != 200) throw new Exception("Error " + code);
-        try (InputStream in = c.getInputStream(); Scanner s = new Scanner(in, "UTF-8").useDelimiter("\\A")) {
-            return new JSONObject(s.next()).getJSONArray("candidates").getJSONObject(0)
-                .getJSONObject("content").getJSONArray("parts");
+        InputStream response = (code >= 200 && code < 300) ? c.getInputStream() : c.getErrorStream();
+        if (response == null) throw new Exception("HTTP " + code + ": empty response");
+        try (InputStream in = response; Scanner s = new Scanner(in, "UTF-8").useDelimiter("\\A")) {
+            String raw = s.hasNext() ? s.next() : "";
+            if (code < 200 || code >= 300) {
+                String detail = raw;
+                try {
+                    JSONObject err = new JSONObject(raw).optJSONObject("error");
+                    if (err != null) detail = err.optString("message", raw);
+                } catch (JSONException ignored) { }
+                throw new Exception("HTTP " + code + ": " + detail);
+            }
+            JSONObject json = new JSONObject(raw);
+            JSONArray candidates = json.optJSONArray("candidates");
+            if (candidates == null || candidates.length() == 0)
+                throw new Exception("Gemini returned no answer. Check the prompt and API limits.");
+            JSONObject content = candidates.getJSONObject(0).optJSONObject("content");
+            if (content == null || content.optJSONArray("parts") == null)
+                throw new Exception("Gemini returned an empty answer.");
+            return content.getJSONArray("parts");
+        } finally {
+            c.disconnect();
         }
     }
 
