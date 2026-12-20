@@ -440,7 +440,33 @@ public class MainActivity extends Activity {
         EditText key = new EditText(this);
         key.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
         key.setText(prefs.getString("key", ""));
+        key.setHint("Paste your Gemini API key here");
+        key.setSingleLine(true);
         root.addView(key);
+        TextView keyState = text("", 13, 0xFF9AA4B2);
+        root.addView(keyState);
+        Runnable keyInfo = () -> {
+            String k = key.getText().toString().trim();
+            keyState.setText(k.isEmpty() ? "No key yet. Get a free key at aistudio.google.com/apikey"
+                : "Key added (ends with " + k.substring(Math.max(0, k.length() - 4)) + "). Tap Save to keep it.");
+        };
+        keyInfo.run();
+        button(root, "Paste key", () -> {
+            try {
+                android.content.ClipboardManager cm = (android.content.ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+                if (cm != null && cm.hasPrimaryClip() && cm.getPrimaryClip().getItemCount() > 0) {
+                    CharSequence t = cm.getPrimaryClip().getItemAt(0).coerceToText(this);
+                    key.setText(t == null ? "" : t.toString().trim());
+                    keyInfo.run();
+                }
+            } catch (Exception ignored) { }
+        });
+        button(root, "Show or hide key", () -> {
+            boolean hidden = (key.getInputType() & InputType.TYPE_TEXT_VARIATION_PASSWORD) != 0;
+            key.setInputType(InputType.TYPE_CLASS_TEXT | (hidden ? InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD : InputType.TYPE_TEXT_VARIATION_PASSWORD));
+            key.setSelection(key.getText().length());
+        });
+        button(root, "Clear key", () -> { key.setText(""); keyInfo.run(); });
 
         label(root, "Language");
         Spinner lang = spinner(root, LANGUAGES, language());
