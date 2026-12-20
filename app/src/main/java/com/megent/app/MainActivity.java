@@ -935,10 +935,18 @@ public class MainActivity extends Activity {
             .setNegativeButton("Cancel", null).show();
     }
 
+    /** Google's own reason, shortened, so we can see what is wrong. It never contains your key. */
+    private static String why(String m) {
+        int i = m.indexOf(": ");
+        String d = i >= 0 ? m.substring(i + 2) : m;
+        d = d.replaceAll("AIza[0-9A-Za-z_-]+|AQ\\.[0-9A-Za-z_-]+", "[key]");
+        return "\n\nGoogle says: " + (d.length() > 220 ? d.substring(0, 220) + "..." : d);
+    }
+
     private String friendly(String raw) {
         String m = String.valueOf(raw);
         if (m.contains("503") || m.contains("429")) return "Google's AI is busy, or your free limit is used up. Try again in a minute.";
-        if (m.contains("400") || m.contains("403")) return "Google rejected the request. Check your API key, model access, and API settings.";
+        if (m.contains("400") || m.contains("403")) return "Google rejected the request. Check your API key, model access, and API settings." + why(m);
         if (m.contains("404")) return "That Gemini model or API feature isn't available for this key. Try updating the app's model setting.";
         return "Something went wrong. " + m;
     }
@@ -1529,7 +1537,7 @@ public class MainActivity extends Activity {
                 answer = m.contains("503") || m.contains("429")
                     ? "Google's AI is busy right now. Please try again in a minute."
                     : m.contains("400") || m.contains("403")
-                    ? "Google rejected the request. Check your API key, model access, and API settings."
+                    ? "Google rejected the request. Check your API key, model access, and API settings." + why(m)
                     : m.contains("404")
                     ? "The selected Gemini model is unavailable. Please update Megent or try again later."
                     : "Sorry, I couldn't get an answer. " + m;
@@ -1561,7 +1569,8 @@ public class MainActivity extends Activity {
             catch (Exception e) {
                 last = e;
                 String m = String.valueOf(e.getMessage());
-                if (!m.matches("(?s)HTTP (500|503|429|404).*")) throw e; // busy, or the model is unavailable: try the next one
+                boolean keyProblem = m.toLowerCase().contains("api key");
+                if (!m.matches("(?s)HTTP (500|503|429|404).*") && !(m.matches("(?s)HTTP (400|403).*") && !keyProblem)) throw e; // busy, or the model is unavailable: try the next one
                 if (i < tries.length - 1) Thread.sleep(1500);
             }
         }
