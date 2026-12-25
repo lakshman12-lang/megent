@@ -2,6 +2,7 @@ package com.megent.app;
 
 import android.app.*;
 import android.content.Intent;
+import android.content.IntentFilter;
 import android.content.pm.ServiceInfo;
 import android.os.*;
 import android.speech.*;
@@ -19,13 +20,13 @@ public class WakeService extends Service {
     private long startedAt;
     private final Runnable loop = new Runnable() {
         @Override public void run() {
-            if (MainActivity.visible || OverlayAssistant.active) stopListening();
+            if (MainActivity.visible || OverlayAssistant.active || sleepNow()) stopListening();
             else {
                 // watchdog: if a round got stuck without any callback, throw it away and start fresh
                 if (hearing && SystemClock.uptimeMillis() - startedAt > 12000) stopListening();
                 listen();
             }
-            handler.postDelayed(this, 700);
+            handler.postDelayed(this, sleepNow() ? 4000 : 1000);
         }
     };
 
@@ -39,6 +40,16 @@ public class WakeService extends Service {
         handler.removeCallbacks(loop);
         handler.post(loop);
         return START_STICKY;
+    }
+
+    /** Battery saver: when the screen is off and the phone is not charging, rest instead of listening. */
+    private boolean sleepNow() {
+        if (!getSharedPreferences("megent", MODE_PRIVATE).getBoolean("saver", true)) return false;
+        PowerManager pm = (PowerManager) getSystemService(POWER_SERVICE);
+        if (pm == null || pm.isInteractive()) return false;
+        Intent b = registerReceiver(null, new IntentFilter(Intent.ACTION_BATTERY_CHANGED));
+        int plugged = b == null ? 0 : b.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0);
+        return plugged == 0;
     }
 
     private void stopListening() {

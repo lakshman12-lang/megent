@@ -30,12 +30,14 @@ import android.media.AudioManager;
 import android.app.SearchManager;
 import android.app.AlertDialog;
 import android.content.Intent;
+import android.content.IntentFilter;
 import android.content.SharedPreferences;
 import android.content.pm.ResolveInfo;
 import android.hardware.camera2.CameraCharacteristics;
 import android.hardware.camera2.CameraManager;
 import android.media.MediaPlayer;
 import android.net.Uri;
+import android.os.BatteryManager;
 import android.os.Bundle;
 import android.provider.AlarmClock;
 import android.speech.RecognizerIntent;
@@ -114,7 +116,7 @@ public class MainActivity extends Activity {
     private final Runnable keepListening = new Runnable() {
         @Override public void run() {
             startWake();
-            handler.postDelayed(this, 1200);
+            handler.postDelayed(this, 1800);
         }
     };
     private int speechId;
@@ -280,10 +282,15 @@ public class MainActivity extends Activity {
         return g;
     }
 
+    private boolean charging() {
+        Intent b = registerReceiver(null, new IntentFilter(Intent.ACTION_BATTERY_CHANGED));
+        return b != null && b.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) != 0;
+    }
+
     private void fullscreen(boolean on) {
         getWindow().getDecorView().setSystemUiVisibility(on ? View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
             | View.SYSTEM_UI_FLAG_FULLSCREEN | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION : 0);
-        if (on) getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        if (on && charging()) getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON); // only keep the screen awake while charging
         else getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
     }
 
@@ -528,6 +535,7 @@ public class MainActivity extends Activity {
         Spinner agent = spinner(root, AGENTS, prefs.getInt("agent", 0));
         Switch wakeSwitch = toggle(root, "Listen for Hey Megent on the face screen", "wake");
         Switch bgSwitch = toggle(root, "Always listen, even on lock and home screen", "bg");
+        Switch saverSwitch = toggle(root, "Save battery: rest when the screen is off and not charging", "saver");
         button(root, "Show Megent over other apps (needed for the bottom bar)", () -> {
             try { startActivity(OverlayAssistant.permissionIntent(this)); } catch (Exception e) { toast("Open Settings, Apps, Megent, Display over other apps."); }
         });
@@ -556,6 +564,7 @@ public class MainActivity extends Activity {
                 .putBoolean("web", web.isChecked())
                 .putBoolean("wake", wakeSwitch.isChecked())
                 .putBoolean("bg", bgSwitch.isChecked())
+                .putBoolean("saver", saverSwitch.isChecked())
                 .putInt("language", lang.getSelectedItemPosition())
                 .putInt("agent", agent.getSelectedItemPosition())
                 .putInt("speed", speedSpin.getSelectedItemPosition())

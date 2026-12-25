@@ -84,6 +84,6 @@ public class FaceView extends View {
             if (mood.equals("sad")) c.drawArc(cx - u * 0.6f, my, cx + u * 0.6f, my + u * 0.8f, 210, 120, false, paint);
             else c.drawArc(cx - u * 0.6f, my - u * 0.6f, cx + u * 0.6f, my + u * 0.2f, 30, 120, false, paint);
         }
-        postInvalidateDelayed(40);
+        postInvalidateDelayed(state == IDLE ? 90 : 50); // fewer redraws when resting = less battery
     }
 }
