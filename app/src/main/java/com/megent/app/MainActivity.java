@@ -262,8 +262,18 @@ public class MainActivity extends Activity {
 
     // ---------- "Hey Megent", only while the face is on screen ----------
 
+    @Override protected void onStop() {
+        if (prefs.getBoolean("memory", true)) saveConvos();
+        super.onStop();
+    }
+
     @Override protected void onResume() {
         super.onResume();
+        // Coming back from the background: if this screen shows an empty chat but a saved chat exists, reopen the saved one.
+        if (history != null && history.length() == 0 && prefs.getLong("lastChatId", 0) != 0 && !inSettings) {
+            loadConvos();
+            if (history.length() > 0 && chatBox != null && !voiceMode()) render(null);
+        }
         resumed = true;
         visible = true;
         handler.removeCallbacks(keepListening);
