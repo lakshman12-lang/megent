@@ -12,7 +12,7 @@ import java.util.regex.Pattern;
 /** Listens for "Hey Megent" while the app is not on screen, then opens Megent. */
 public class WakeService extends Service {
     private static final Pattern WAKE = Pattern.compile(
-        "\\b(hey|hi|hay|a)[\\s,]*(me ?gent|megan|magent|meg ?agent|mega ?nt|agent|magnet)\\w*", Pattern.CASE_INSENSITIVE);
+        "\\b(hey|hi|hay|ay|a|hey,|he|hello|ok|okay)[\\s,]*(me ?gent|me ?gen|me ?jent|mi ?gent|megan|meghan|magent|ma ?gent|meg ?agent|mega ?nt|mega ?n|me ?kent|my ?gent|my ?jent|agent|magnet|mag ?net|megh ?ent|mejent|maygent|meygent)\\w*", Pattern.CASE_INSENSITIVE);
     private final Handler handler = new Handler(Looper.getMainLooper());
     private SpeechRecognizer recognizer;
     private boolean hearing;
@@ -49,8 +49,10 @@ public class WakeService extends Service {
                     hearing = false;
                     ArrayList<String> w = r.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);
                     if (w == null || w.isEmpty()) return;
-                    Matcher m = WAKE.matcher(w.get(0));
-                    if (m.find()) open(w.get(0).substring(m.end()).replaceFirst("^[\\s,.!?]+", "").trim());
+                    for (String heard : w) { // far-away voices are often misheard, so check every guess
+                        Matcher m = WAKE.matcher(heard);
+                        if (m.find()) { open(heard.substring(m.end()).replaceFirst("^[\\s,.!?]+", "").trim()); break; }
+                    }
                 }
                 @Override public void onError(int e) { stopListening(); }
                 @Override public void onReadyForSpeech(Bundle b) { }
@@ -65,7 +67,8 @@ public class WakeService extends Service {
         hearing = true;
         recognizer.startListening(new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
             .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-            .putExtra(RecognizerIntent.EXTRA_LANGUAGE, "en-IN"));
+            .putExtra(RecognizerIntent.EXTRA_LANGUAGE, "en-IN")
+            .putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 5));
     }
 
     private void open(String command) {

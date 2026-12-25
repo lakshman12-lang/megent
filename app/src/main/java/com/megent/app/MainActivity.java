@@ -110,7 +110,7 @@ public class MainActivity extends Activity {
     private long awakeUntil, speakingUntil;
     private final Handler handler = new Handler(Looper.getMainLooper());
     private static final Pattern WAKE = Pattern.compile(
-        "\\b(hey|hi|hay|a)[\\s,]*(me ?gent|megan|magent|meg ?agent|mega ?nt|agent|magnet)\\w*", Pattern.CASE_INSENSITIVE);
+        "\\b(hey|hi|hay|ay|a|hey,|he|hello|ok|okay)[\\s,]*(me ?gent|me ?gen|me ?jent|mi ?gent|megan|meghan|magent|ma ?gent|meg ?agent|mega ?nt|mega ?n|me ?kent|my ?gent|my ?jent|agent|magnet|mag ?net|megh ?ent|mejent|maygent|meygent)\\w*", Pattern.CASE_INSENSITIVE);
     private final Runnable keepListening = new Runnable() {
         @Override public void run() {
             startWake();
@@ -306,7 +306,11 @@ public class MainActivity extends Activity {
                 @Override public void onResults(Bundle results) {
                     hearing = false;
                     ArrayList<String> words = results.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);
-                    if (words != null && !words.isEmpty()) wake(words.get(0));
+                    if (words != null && !words.isEmpty()) {
+                        String pick = words.get(0);
+                        for (String w : words) if (WAKE.matcher(w).find()) { pick = w; break; } // far voices get misheard: use any guess that has the wake word
+                        wake(pick);
+                    }
                 }
                 @Override public void onError(int error) { stopWake(); }
                 @Override public void onReadyForSpeech(Bundle b) { }
@@ -323,7 +327,8 @@ public class MainActivity extends Activity {
         hearing = true;
         recognizer.startListening(new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
             .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-            .putExtra(RecognizerIntent.EXTRA_LANGUAGE, awake ? LANGUAGE_CODES[language()] : "en-IN"));
+            .putExtra(RecognizerIntent.EXTRA_LANGUAGE, awake ? LANGUAGE_CODES[language()] : "en-IN")
+            .putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 5));
     }
 
     private void wake(String heard) {
