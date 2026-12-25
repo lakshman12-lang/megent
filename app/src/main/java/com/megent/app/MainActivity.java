@@ -1470,6 +1470,7 @@ public class MainActivity extends Activity {
         }
         else if (attachment != null) ask();
         else if (special(heard.trim())) { }
+        else if (t.startsWith("open ") && MegentNotifService.openFor(this, t.substring(5))) reply("Opening it.");
         else if (t.startsWith("open ")) openApp(t.substring(5));
         else if (t.endsWith(" open cheyyi") || t.endsWith(" open chey")) openApp(t.substring(0, t.lastIndexOf(" open ")));
         else if (t.startsWith("search youtube for "))

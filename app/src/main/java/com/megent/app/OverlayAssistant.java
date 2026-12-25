@@ -319,6 +319,10 @@ public class OverlayAssistant {
             fromScreen(text); // "what's on my screen" looks at the screen first
             return;
         }
+        if (text.trim().matches("(?i)^(open|launch|start)\\b.*") && MegentNotifService.openFor(ctx, text.trim().replaceFirst("(?i)^(open|launch|start)\\s*", ""))) {
+            dismiss(); // opened the app that has a waiting notification
+            return;
+        }
         boolean aboutScreen = pendingImage != null || pendingText != null;
         if (!aboutScreen && COMMAND.matcher(text.trim()).matches()) { openApp(text.trim()); return; } // phone actions are handled inside Megent
         String key = prefs.getString("key", "");

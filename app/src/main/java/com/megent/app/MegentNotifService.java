@@ -16,6 +16,44 @@ public class MegentNotifService extends NotificationListenerService {
     @Override public void onListenerConnected() { instance = this; }
     @Override public void onListenerDisconnected() { instance = null; }
 
+    private static String labelOf(Context c, String pkg) {
+        PackageManager pm = c.getPackageManager();
+        try { return String.valueOf(pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0))); }
+        catch (Exception e) { return pkg.substring(pkg.lastIndexOf('.') + 1); }
+    }
+
+    /**
+     * "open whatsapp" or "open it": if that app has a notification waiting, open the notification itself
+     * (the exact chat or mail). Returns false when no waiting notification matches, so normal app opening can run.
+     */
+    static boolean openFor(Context c, String spoken) {
+        MegentNotifService s = instance;
+        if (s == null) return false;
+        StatusBarNotification[] all;
+        try { all = s.getActiveNotifications(); } catch (Exception e) { return false; }
+        if (all == null) return false;
+        String want = spoken.toLowerCase(java.util.Locale.US).replaceAll("\\b(the|my|app|application|please|notification|notifications)\\b", "").replaceAll("[^a-z0-9 ]", "").trim();
+        boolean any = want.isEmpty() || want.matches("it|that|this|that one|this one");
+        StatusBarNotification best = null;
+        for (StatusBarNotification n : all) {
+            if (!n.isClearable() || n.getPackageName().equals(c.getPackageName())) continue;
+            if ((n.getNotification().flags & Notification.FLAG_GROUP_SUMMARY) != 0) continue;
+            String label = labelOf(c, n.getPackageName()).toLowerCase(java.util.Locale.US);
+            boolean match = any || label.contains(want) || want.contains(label);
+            if (match && (best == null || n.getPostTime() > best.getPostTime())) best = n;
+        }
+        if (best == null) return false;
+        try {
+            if (best.getNotification().contentIntent != null) { best.getNotification().contentIntent.send(); return true; }
+        } catch (Exception ignored) { }
+        try {
+            android.content.Intent i = c.getPackageManager().getLaunchIntentForPackage(best.getPackageName());
+            if (i == null) return false;
+            c.startActivity(i.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK));
+            return true;
+        } catch (Exception e) { return false; }
+    }
+
     /** The spoken answer, or null when Notification access has not been allowed yet. */
     static String answer(Context c) {
         MegentNotifService s = instance;
