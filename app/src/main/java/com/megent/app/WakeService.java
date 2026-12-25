@@ -16,10 +16,16 @@ public class WakeService extends Service {
     private final Handler handler = new Handler(Looper.getMainLooper());
     private SpeechRecognizer recognizer;
     private boolean hearing;
+    private long startedAt;
     private final Runnable loop = new Runnable() {
         @Override public void run() {
-            if (MainActivity.visible || OverlayAssistant.active) stopListening(); else listen();
-            handler.postDelayed(this, 1500);
+            if (MainActivity.visible || OverlayAssistant.active) stopListening();
+            else {
+                // watchdog: if a round got stuck without any callback, throw it away and start fresh
+                if (hearing && SystemClock.uptimeMillis() - startedAt > 12000) stopListening();
+                listen();
+            }
+            handler.postDelayed(this, 700);
         }
     };
 
@@ -47,6 +53,7 @@ public class WakeService extends Service {
             recognizer.setRecognitionListener(new RecognitionListener() {
                 @Override public void onResults(Bundle r) {
                     hearing = false;
+                    startedAt = 0;
                     ArrayList<String> w = r.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);
                     if (w == null || w.isEmpty()) return;
                     for (String heard : w) { // far-away voices are often misheard, so check every guess
@@ -60,15 +67,25 @@ public class WakeService extends Service {
                 @Override public void onRmsChanged(float v) { }
                 @Override public void onBufferReceived(byte[] b) { }
                 @Override public void onEndOfSpeech() { }
-                @Override public void onPartialResults(Bundle b) { }
+                @Override public void onPartialResults(Bundle b) {
+                    ArrayList<String> w = b.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);
+                    if (w == null) return;
+                    for (String heard : w) { // react as soon as the wake word is heard, without waiting for you to stop talking
+                        Matcher m = WAKE.matcher(heard);
+                        if (m.find() && heard.substring(m.end()).trim().isEmpty()) { stopListening(); open(""); return; }
+                    }
+                }
                 @Override public void onEvent(int t, Bundle b) { }
             });
         }
         hearing = true;
+        startedAt = SystemClock.uptimeMillis();
         recognizer.startListening(new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
             .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
             .putExtra(RecognizerIntent.EXTRA_LANGUAGE, "en-IN")
-            .putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 5));
+            .putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 5)
+            .putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+            .putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 1200L));
     }
 
     private void open(String command) {
