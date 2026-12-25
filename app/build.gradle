@@ -2,7 +2,7 @@ plugins { id 'com.android.application' }
 android {
     namespace 'com.megent.app'
     compileSdk 35
-    defaultConfig { applicationId 'com.megent.app'; minSdk 29; targetSdk 34; versionCode 30; versionName '1.29' }
+    defaultConfig { applicationId 'com.megent.app'; minSdk 29; targetSdk 34; versionCode 31; versionName '1.30' }
     signingConfigs {
         debug {
             storeFile file('megent-debug.keystore')

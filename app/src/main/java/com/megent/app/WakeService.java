@@ -69,6 +69,11 @@ public class WakeService extends Service {
     }
 
     private void open(String command) {
+        try { // a short "I heard you" beep, since the system mic sound is silent in the background
+            android.media.ToneGenerator tg = new android.media.ToneGenerator(android.media.AudioManager.STREAM_NOTIFICATION, 100);
+            tg.startTone(android.media.ToneGenerator.TONE_PROP_BEEP2, 250);
+            handler.postDelayed(tg::release, 600);
+        } catch (Exception ignored) { }
         Intent i = new Intent(this, MainActivity.class).putExtra("command", command)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP);
         PendingIntent pi = PendingIntent.getActivity(this, 0, i, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
