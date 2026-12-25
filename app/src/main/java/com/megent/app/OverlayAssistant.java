@@ -326,15 +326,22 @@ public class OverlayAssistant {
         boolean aboutScreen = pendingImage != null || pendingText != null;
         if (!aboutScreen && COMMAND.matcher(text.trim()).matches()) { openApp(text.trim()); return; } // phone actions are handled inside Megent
         String key = prefs.getString("key", "");
-        if (key.isEmpty()) { status("Please add your Gemini API key in Megent settings."); return; }
         status("Thinking...");
         new Thread(() -> {
             String out;
-            try { out = gemini(key, text); }
+            try { out = key.isEmpty() ? keylessAnswer(text) : gemini(key, text); }
             catch (Exception e) { out = "Sorry, I couldn't answer. " + shortError(e); }
             String finalOut = out;
             h.post(() -> { if (!active) return; status(finalOut); speak(finalOut); });
         }).start();
+    }
+
+    private String keylessAnswer(String text) throws Exception {
+        String rules = MainActivity.RULES + " Reply in under 40 words, like a quick spoken answer. Do not use mood tags. The time on the user's phone is " + new java.util.Date() + ".";
+        JSONObject body = new JSONObject()
+            .put("systemInstruction", new JSONObject().put("parts", new JSONArray().put(new JSONObject().put("text", rules))))
+            .put("contents", new JSONArray().put(new JSONObject().put("role", "user").put("parts", userParts(text))));
+        return Keyless.chat(body);
     }
 
     private static String shortError(Exception e) {

@@ -1593,7 +1593,7 @@ public class MainActivity extends Activity {
 
     private void ask() {
         String apiKey = prefs.getString("key", "");
-        if (apiKey.isEmpty()) { reply("Please add your Gemini API key in Settings."); return; }
+        if (apiKey.isEmpty() && attachment != null) { attachment = null; reply("Reading files and photos needs a free Gemini key. Add one in Settings, or just ask me a question."); return; }
         JSONObject body;
         try {
             JSONArray contents = new JSONArray();
@@ -1626,6 +1626,17 @@ public class MainActivity extends Activity {
         render(file == null ? "Thinking..." : "Reading your file...");
         new Thread(() -> {
             String answer;
+            if (apiKey.isEmpty()) { // no key: use the free keyless service
+                String free = Keyless.chat(body);
+                runOnUiThread(() -> {
+                    busy = false;
+                    Matcher tag = Pattern.compile("^\\s*\\[(\\w+)\\]\\s*").matcher(free);
+                    boolean tagged = tag.find();
+                    expression(tagged ? tag.group(1).toLowerCase(Locale.US) : "neutral");
+                    reply(tagged ? free.substring(tag.end()) : free);
+                });
+                return;
+            }
             try {
                 if (web) body.put("tools", new JSONArray().put(new JSONObject().put("google_search", new JSONObject())));
                 try {
