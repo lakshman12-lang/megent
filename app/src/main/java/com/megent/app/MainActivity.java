@@ -67,7 +67,7 @@ import java.util.regex.Pattern;
 
 public class MainActivity extends Activity {
     // Change these if Google retires a model.
-    private static final String CHAT_MODEL = "gemini-helium";
+    private static final String CHAT_MODEL = "gemini-3.1-flash-lite";
     private static final String FALLBACK_MODEL = "gemini-3.8-flash";
     // The previous 3.1 TTS preview model was shut down on 18 Dec 2026.
     private static final String VOICE_MODEL = "gemini-3.8-flash-tts";
@@ -1572,7 +1572,7 @@ public class MainActivity extends Activity {
 
     /** Returns the parts of the first answer. */
     private JSONArray post(String model, String apiKey, JSONObject body) throws Exception {
-        String[] tries = model.equals(CHAT_MODEL) ? new String[] {model, model, FALLBACK_MODEL}
+        String[] tries = model.equals(CHAT_MODEL) ? new String[] {model, FALLBACK_MODEL}
             : model.equals(FALLBACK_MODEL) ? new String[] {model, model} : new String[] {model};
         Exception last = null;
         for (int i = 0; i < tries.length; i++) {
@@ -1582,7 +1582,7 @@ public class MainActivity extends Activity {
                 String m = String.valueOf(e.getMessage());
                 boolean keyProblem = m.toLowerCase().contains("api key");
                 if (!m.matches("(?s)HTTP (500|503|429|404).*") && !(m.matches("(?s)HTTP (400|403).*") && !keyProblem)) throw e; // busy, or the model is unavailable: try the next one
-                if (i < tries.length - 1) Thread.sleep(1500);
+                if (i < tries.length - 1) Thread.sleep(300);
             }
         }
         throw last;
@@ -1593,7 +1593,7 @@ public class MainActivity extends Activity {
             "https://generativelanguage.googleapis.com/v1beta/models/" + model + ":generateContent").openConnection();
         c.setRequestMethod("POST");
         c.setConnectTimeout(15000);
-        c.setReadTimeout(60000);
+        c.setReadTimeout(25000);
         c.setRequestProperty("Content-Type", "application/json");
         c.setRequestProperty("x-goog-api-key", apiKey);
         c.setDoOutput(true);
