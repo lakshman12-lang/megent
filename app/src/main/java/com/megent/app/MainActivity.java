@@ -184,7 +184,7 @@ public class MainActivity extends Activity {
 
     private boolean voiceMode() { return prefs.getBoolean("voiceMode", true); }
 
-    // ---------- opening splash: winking video, then the name screen ----------
+    // ---------- opening splash: the name screen ----------
 
     private boolean splashDone;
 
@@ -197,29 +197,13 @@ public class MainActivity extends Activity {
     private void showSplash() {
         inSettings = true; // keeps the wake-word listener off until the splash is over
         fullscreen(true);
-        FrameLayout box = new FrameLayout(this);
-        box.setBackgroundColor(0xFF000000);
-        box.setOnClickListener(v -> finishSplash());
-        VideoView video = new VideoView(this);
-        box.addView(video, new FrameLayout.LayoutParams(-1, -1, Gravity.CENTER));
-        setContentView(box);
-        Runnable showName = () -> {
-            if (splashDone) return;
-            ImageView pic = new ImageView(this);
-            pic.setBackgroundColor(0xFF000000);
-            pic.setScaleType(ImageView.ScaleType.FIT_CENTER);
-            pic.setImageResource(R.drawable.splash);
-            pic.setOnClickListener(v -> finishSplash());
-            setContentView(pic);
-            handler.postDelayed(this::finishSplash, 1800);
-        };
-        try {
-            video.setVideoURI(Uri.parse("android.resource://" + getPackageName() + "/" + R.raw.splash));
-            video.setOnCompletionListener(mp -> showName.run());
-            video.setOnErrorListener((mp, what, extra) -> { showName.run(); return true; });
-            video.start();
-            handler.postDelayed(showName, 4500); // safety: never get stuck on the video
-        } catch (Exception e) { showName.run(); }
+        ImageView pic = new ImageView(this);
+        pic.setBackgroundColor(0xFF000000);
+        pic.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        pic.setImageResource(R.drawable.splash);
+        pic.setOnClickListener(v -> finishSplash());
+        setContentView(pic);
+        handler.postDelayed(this::finishSplash, 2000);
     }
 
     private void showHome() {
