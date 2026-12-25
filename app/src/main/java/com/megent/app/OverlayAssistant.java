@@ -307,6 +307,14 @@ public class OverlayAssistant {
     }
 
     private void ask(String text) {
+        if (text.matches("(?is).*\\bnotifications?\\b.*")) {
+            String a = MegentNotifService.answer(ctx);
+            if (a == null) {
+                status("To check notifications, allow Notification access for Megent. Opening it now.");
+                try { ctx.startActivity(new Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); } catch (Exception ignored) { }
+            } else { status(a); speak(a); }
+            return;
+        }
         if (pendingImage == null && pendingText == null && text.matches("(?is).*\\b(my screen|the screen|this screen|on screen|screenshot|what am i looking at)\\b.*")) {
             fromScreen(text); // "what's on my screen" looks at the screen first
             return;

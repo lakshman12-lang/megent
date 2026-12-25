@@ -521,6 +521,9 @@ public class MainActivity extends Activity {
         Switch wakeSwitch = toggle(root, "Listen for Hey Megent on the face screen", "wake");
         Switch bgSwitch = toggle(root, "Always listen, even on lock and home screen", "bg");
         Switch saverSwitch = toggle(root, "Save battery: rest when the screen is off and not charging", "saver");
+        button(root, "Let Megent check my notifications", () -> {
+            try { startActivity(new Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)); } catch (Exception e) { toast("Open Settings, Notifications, Notification access, Megent."); }
+        });
         button(root, "Let Megent read my screen (Accessibility)", () -> {
             try { startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)); } catch (Exception e) { toast("Open Settings, Accessibility, Megent."); }
         });
@@ -1457,6 +1460,13 @@ public class MainActivity extends Activity {
             String fact = heard.substring(heard.toLowerCase(Locale.US).indexOf("remember ") + 9);
             prefs.edit().putString("facts", (prefs.getString("facts", "") + "\n" + fact).trim()).apply();
             reply("సరే, గుర్తుంచుకుంటాను.");
+        }
+        else if (t.matches("(?s).*\\bnotifications?\\b.*")) {
+            String a = MegentNotifService.answer(this);
+            if (a == null) {
+                reply("To check notifications, allow Notification access for Megent. Opening it now.");
+                try { startActivity(new Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)); } catch (Exception ignored) { }
+            } else reply(a);
         }
         else if (attachment != null) ask();
         else if (special(heard.trim())) { }
