@@ -125,7 +125,7 @@ public class MainActivity extends Activity {
         tts = new TextToSpeech(this, status -> {
             if (status != TextToSpeech.SUCCESS) return;
             tts.setPitch(1.4f); // small robot boy
-            tts.setSpeechRate(1.1f);
+            tts.setSpeechRate(speed());
             applyVoice();
         });
         tts.setOnUtteranceProgressListener(new UtteranceProgressListener() {
@@ -479,6 +479,8 @@ public class MainActivity extends Activity {
         Switch boy = toggle(root, "Google boy voice (natural, but slower)", "boyVoice2");
         boy.setChecked(prefs.getBoolean("boyVoice2", false));
         Switch memory = toggle(root, "Memory (remember our chats)", "memory");
+        label(root, "Talking speed");
+        Spinner speedSpin = spinner(root, SPEEDS, prefs.getInt("speed", 1));
 
         label(root, "What Megent remembers about you");
         EditText facts = new EditText(this);
@@ -495,6 +497,7 @@ public class MainActivity extends Activity {
                 .putBoolean("bg", bgSwitch.isChecked())
                 .putInt("language", lang.getSelectedItemPosition())
                 .putInt("agent", agent.getSelectedItemPosition())
+                .putInt("speed", speedSpin.getSelectedItemPosition())
                 .putBoolean("memory", memory.isChecked())
                 .putString("facts", facts.getText().toString().trim()).apply();
             applyVoice();
@@ -530,7 +533,13 @@ public class MainActivity extends Activity {
 
     private int language() { return prefs.getInt("language", 0); }
 
+    private static final String[] SPEEDS = {"Normal", "Fast", "Very fast", "Super fast"};
+    private static final float[] SPEED_VALUES = {1.1f, 1.5f, 1.9f, 2.4f};
+
+    private float speed() { return SPEED_VALUES[Math.max(0, Math.min(SPEED_VALUES.length - 1, prefs.getInt("speed", 1)))]; }
+
     private void applyVoice() {
+        if (tts != null) tts.setSpeechRate(speed());
         String[] code = LANGUAGE_CODES[language()].split("-");
         int lang = tts.setLanguage(new Locale(code[0], code[1]));
         langMissing = lang == TextToSpeech.LANG_MISSING_DATA || lang == TextToSpeech.LANG_NOT_SUPPORTED;
