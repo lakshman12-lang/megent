@@ -838,6 +838,24 @@ public class MainActivity extends Activity {
             } catch (JSONException ignored) { }
         }
         JSONObject first = convos.optJSONObject(0);
+        try {
+            String backup = prefs.getString("lastChat", "");
+            if (!backup.isEmpty()) {
+                JSONObject b = new JSONObject(backup);
+                boolean inList = false;
+                for (int i = 0; i < convos.length(); i++) {
+                    JSONObject c = convos.optJSONObject(i);
+                    if (c != null && c.optLong("id") == b.optLong("id")) { inList = true; break; }
+                }
+                if (!inList && b.optJSONArray("msgs") != null && b.optJSONArray("msgs").length() > 0) {
+                    JSONArray merged = new JSONArray();
+                    merged.put(b);
+                    for (int i = 0; i < convos.length(); i++) if (convos.optJSONObject(i) != null) merged.put(convos.optJSONObject(i));
+                    convos = merged;
+                    first = b;
+                }
+            }
+        } catch (JSONException ignored) { }
         long lastId = prefs.getLong("lastChatId", 0);
         for (int i = 0; i < convos.length(); i++) {
             JSONObject c = convos.optJSONObject(i);
@@ -854,21 +872,26 @@ public class MainActivity extends Activity {
     }
 
     private void saveConvos() {
-        if (history.length() == 0 || current == null) return;
+        if (history == null || history.length() == 0 || current == null) return;
         try {
             if (current.optString("title", "New chat").equals("New chat")) {
-                String t = history.getJSONObject(0).optString("text");
+                JSONObject f = history.optJSONObject(0);
+                String t = f == null ? "Chat" : f.optString("text", "Chat");
                 current.put("title", t.length() > 32 ? t.substring(0, 32) : t);
             }
-            JSONArray out = new JSONArray();
-            out.put(current);
-            for (int i = 0; i < convos.length() && out.length() < 40; i++) {
-                JSONObject c = convos.getJSONObject(i);
-                if (c.optLong("id") != current.optLong("id")) out.put(c);
-            }
-            convos = out;
-            prefs.edit().putString("convos", convos.toString()).putLong("lastChatId", current.optLong("id")).apply();
+            current.put("msgs", history);
         } catch (JSONException ignored) { }
+        // 1) backup copy of just this chat, written first so it can never be lost to a problem with the list
+        prefs.edit().putString("lastChat", current.toString()).putLong("lastChatId", current.optLong("id")).apply();
+        // 2) the full list of chats
+        JSONArray out = new JSONArray();
+        out.put(current);
+        for (int i = 0; i < convos.length() && out.length() < 40; i++) {
+            JSONObject c = convos.optJSONObject(i);
+            if (c != null && c.optLong("id") != current.optLong("id")) out.put(c);
+        }
+        convos = out;
+        prefs.edit().putString("convos", convos.toString()).apply();
     }
 
     private void deleteAll() {
@@ -907,7 +930,7 @@ public class MainActivity extends Activity {
             del.setContentDescription("Delete chat");
             del.setOnClickListener(v -> {
                 JSONArray keep = new JSONArray();
-                for (int k = 0; k < convos.length(); k++) if (k != index) keep.put(convos.optJSONObject(k));
+                for (int k = 0; k < convos.length(); k++) if (k != index && convos.optJSONObject(k) != null) keep.put(convos.optJSONObject(k));
                 boolean wasCurrent = c == current;
                 convos = keep;
                 prefs.edit().putString("convos", convos.toString()).apply();
