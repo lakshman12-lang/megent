@@ -57,6 +57,7 @@ public class OverlayAssistant {
     private SpeechRecognizer rec;
     private TextToSpeech tts;
     private boolean ttsReady;
+    private String pendingImage, pendingText; // what was on the screen when "Ask from screen" was tapped
     private final Runnable autoClose = this::dismiss;
 
     private OverlayAssistant(Context c) {
@@ -136,8 +137,17 @@ public class OverlayAssistant {
         answer.setVisibility(View.GONE);
         FrameLayout.LayoutParams alp = new FrameLayout.LayoutParams(-1, -2);
         alp.gravity = Gravity.BOTTOM;
-        alp.setMargins(dp(16), 0, dp(16), dp(92));
+        alp.setMargins(dp(16), 0, dp(16), dp(150));
         root.addView(answer, alp);
+
+        TextView chip = label("\uD83D\uDCF7  Ask from screen", 15);
+        chip.setPadding(dp(18), dp(10), dp(18), dp(10));
+        chip.setBackground(shape(0xFF243B6B, dp(22), false));
+        chip.setOnClickListener(v -> fromScreen(null));
+        FrameLayout.LayoutParams clp = new FrameLayout.LayoutParams(-2, -2);
+        clp.gravity = Gravity.BOTTOM | Gravity.START;
+        clp.setMargins(dp(16), 0, 0, dp(96));
+        root.addView(chip, clp);
 
         LinearLayout bar = new LinearLayout(ctx);
         bar.setGravity(Gravity.CENTER_VERTICAL);
@@ -246,6 +256,42 @@ public class OverlayAssistant {
             .putExtra(RecognizerIntent.EXTRA_LANGUAGE, MainActivity.LANGUAGE_CODES[lang]));
     }
 
+    /** Takes a look at the screen (picture and text), then answers a question about it. */
+    private void fromScreen(String thenAsk) {
+        MegentAccessService svc = MegentAccessService.instance;
+        if (svc == null) {
+            status("To read your screen, turn on Megent in Accessibility settings. Opening it now.");
+            try {
+                ctx.startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+            } catch (Exception ignored) { }
+            return;
+        }
+        if (tts != null) tts.stop();
+        focusable(false);
+        root.setAlpha(0f); // hide Megent so it is not in the picture
+        h.postDelayed(() -> {
+            final String txt = svc.screenText();
+            svc.shot(bmp -> h.post(() -> {
+                if (root == null || !active) return;
+                root.setAlpha(1f);
+                pendingText = txt;
+                pendingImage = bmp == null ? null : encode(bmp);
+                if (pendingImage == null && txt.isEmpty()) { status("I couldn't read the screen. Try again."); return; }
+                if (thenAsk != null) { input.setText(thenAsk); ask(thenAsk); }
+                else { status("Got your screen. Ask your question."); listen(); }
+            }));
+        }, 400);
+    }
+
+    private static String encode(android.graphics.Bitmap b) {
+        int max = 1280;
+        float scale = Math.min(1f, (float) max / Math.max(b.getWidth(), b.getHeight()));
+        android.graphics.Bitmap s = scale < 1f ? android.graphics.Bitmap.createScaledBitmap(b, Math.round(b.getWidth() * scale), Math.round(b.getHeight() * scale), true) : b;
+        java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+        s.compress(android.graphics.Bitmap.CompressFormat.JPEG, 70, out);
+        return android.util.Base64.encodeToString(out.toByteArray(), android.util.Base64.NO_WRAP);
+    }
+
     private void send() {
         String t = input.getText().toString().trim();
         if (t.isEmpty()) { listen(); return; }
@@ -261,7 +307,12 @@ public class OverlayAssistant {
     }
 
     private void ask(String text) {
-        if (COMMAND.matcher(text.trim()).matches()) { openApp(text.trim()); return; } // phone actions are handled inside Megent
+        if (pendingImage == null && pendingText == null && text.matches("(?is).*\\b(my screen|the screen|this screen|on screen|screenshot|what am i looking at)\\b.*")) {
+            fromScreen(text); // "what's on my screen" looks at the screen first
+            return;
+        }
+        boolean aboutScreen = pendingImage != null || pendingText != null;
+        if (!aboutScreen && COMMAND.matcher(text.trim()).matches()) { openApp(text.trim()); return; } // phone actions are handled inside Megent
         String key = prefs.getString("key", "");
         if (key.isEmpty()) { status("Please add your Gemini API key in Megent settings."); return; }
         status("Thinking...");
@@ -284,18 +335,28 @@ public class OverlayAssistant {
     private String gemini(String key, String text) throws Exception {
         int lang = Math.max(0, Math.min(MainActivity.LANGUAGE_RULES.length - 1, prefs.getInt("language", 0)));
         String rules = MainActivity.RULES + MainActivity.LANGUAGE_RULES[lang]
-            + " Reply in under 40 words, like a quick spoken answer. Do not use mood tags. The time on the user's phone is " + new java.util.Date() + ".";
+            + (pendingImage != null || pendingText != null ? " The user is asking about their phone screen. A screenshot and the text on it are given. Answer from what is on the screen in under 60 words." : " Reply in under 40 words, like a quick spoken answer.")
+            + " Do not use mood tags. The time on the user's phone is " + new java.util.Date() + ".";
         String facts = prefs.getString("facts", "");
         if (!facts.isEmpty()) rules += " Things the user asked you to remember: " + facts;
         JSONObject body = new JSONObject()
             .put("systemInstruction", new JSONObject().put("parts", new JSONArray().put(new JSONObject().put("text", rules))))
-            .put("contents", new JSONArray().put(new JSONObject().put("role", "user").put("parts", new JSONArray().put(new JSONObject().put("text", text)))))
-            .put("generationConfig", new JSONObject().put("maxOutputTokens", 200));
+            .put("contents", new JSONArray().put(new JSONObject().put("role", "user").put("parts", userParts(text))))
+            .put("generationConfig", new JSONObject().put("maxOutputTokens", pendingImage != null || pendingText != null ? 400 : 200));
         Exception last = null;
         for (String model : new String[] {"gemini-3.1-flash-lite", "gemini-3.8-flash"}) {
             try { return once(model, key, body); } catch (Exception e) { last = e; }
         }
         throw last;
+    }
+
+    private JSONArray userParts(String text) throws Exception {
+        String t = text;
+        if (pendingText != null && !pendingText.isEmpty()) t += "\n\nText read from the screen:\n" + pendingText;
+        JSONArray parts = new JSONArray().put(new JSONObject().put("text", t));
+        if (pendingImage != null)
+            parts.put(new JSONObject().put("inline_data", new JSONObject().put("mime_type", "image/jpeg").put("data", pendingImage)));
+        return parts;
     }
 
     private String once(String model, String key, JSONObject body) throws Exception {
@@ -337,6 +398,8 @@ public class OverlayAssistant {
             if (tts != null) { try { tts.stop(); tts.shutdown(); } catch (Exception ignored) { } tts = null; ttsReady = false; }
             if (root != null && active) { try { wm.removeView(root); } catch (Exception ignored) { } }
             root = null;
+            pendingImage = null;
+            pendingText = null;
             active = false;
         });
     }

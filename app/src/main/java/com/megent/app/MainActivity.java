@@ -521,6 +521,9 @@ public class MainActivity extends Activity {
         Switch wakeSwitch = toggle(root, "Listen for Hey Megent on the face screen", "wake");
         Switch bgSwitch = toggle(root, "Always listen, even on lock and home screen", "bg");
         Switch saverSwitch = toggle(root, "Save battery: rest when the screen is off and not charging", "saver");
+        button(root, "Let Megent read my screen (Accessibility)", () -> {
+            try { startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)); } catch (Exception e) { toast("Open Settings, Accessibility, Megent."); }
+        });
         button(root, "Show Megent over other apps (needed for the bottom bar)", () -> {
             try { startActivity(OverlayAssistant.permissionIntent(this)); } catch (Exception e) { toast("Open Settings, Apps, Megent, Display over other apps."); }
         });

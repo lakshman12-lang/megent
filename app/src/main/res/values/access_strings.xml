@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="access_desc">Lets Megent read the text on your screen and take a screenshot, only when you tap Ask from screen.</string>
+</resources>
