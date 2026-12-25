@@ -23,6 +23,7 @@ import android.view.View;
 import android.view.Gravity;
 import android.speech.tts.UtteranceProgressListener;
 import android.view.KeyEvent;
+import android.provider.Settings;
 import android.provider.MediaStore;
 import android.provider.CalendarContract;
 import android.media.AudioManager;
@@ -150,7 +151,7 @@ public class MainActivity extends Activity {
         String c = intent.getStringExtra("command");
         if (c == null) return;
         intent.removeExtra("command");
-        if (c.isEmpty()) { awakeUntil = SystemClock.uptimeMillis() + 10000; expression("listen"); log.setText("Yes? Tell me."); }
+        if (c.isEmpty()) { awakeUntil = SystemClock.uptimeMillis() + 10000; expression("listen"); log.setText("Yes? Tell me."); handler.postDelayed(() -> { if (voiceMode() && face != null) listen(LANGUAGE_CODES[language()]); }, 500); }
         else handle(c);
     }
 
@@ -484,6 +485,10 @@ public class MainActivity extends Activity {
         Spinner agent = spinner(root, AGENTS, prefs.getInt("agent", 0));
         Switch wakeSwitch = toggle(root, "Listen for Hey Megent on the face screen", "wake");
         Switch bgSwitch = toggle(root, "Always listen, even on lock and home screen", "bg");
+        button(root, "Make Megent my phone assistant (replaces Gemini)", () -> {
+            try { startActivity(new Intent(Settings.ACTION_VOICE_INPUT_SETTINGS)); }
+            catch (Exception e) { try { startActivity(new Intent(Settings.ACTION_SETTINGS)); toast("Open Default apps, then Digital assistant app, and choose Megent."); } catch (Exception ignored) { } }
+        });
         Switch web = toggle(root, "Web search (slower, uses more free limit)", "web");
         web.setChecked(prefs.getBoolean("web", false));
         Switch boy = toggle(root, "Google boy voice (natural, but slower)", "boyVoice2");
