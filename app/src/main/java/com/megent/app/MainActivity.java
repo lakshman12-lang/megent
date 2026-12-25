@@ -1505,7 +1505,7 @@ public class MainActivity extends Activity {
         JSONObject body;
         try {
             JSONArray contents = new JSONArray();
-            int first = prefs.getBoolean("memory", true) ? 0 : history.length() - 1;
+            int first = prefs.getBoolean("memory", true) ? Math.max(0, history.length() - 10) : history.length() - 1; // fewer old messages = faster answer
             for (int i = first; i < history.length(); i++) {
                 JSONObject m = history.getJSONObject(i);
                 if (contents.length() == 0 && !m.getString("role").equals("user")) continue;
@@ -1515,6 +1515,7 @@ public class MainActivity extends Activity {
             String rules = RULES + LANGUAGE_RULES[language()] + AGENT_RULES[prefs.getInt("agent", 0)];
             if (langMissing) rules += " Reply only in simple English, because this phone has no voice for the chosen language.";
             if (voiceMode()) rules += " Keep it under 35 words, like a quick spoken reply.";
+            else if (!prefs.getBoolean("think", false)) rules += " Answer quickly and briefly, under 120 words, unless the user asks for detail.";
             rules += " The time on the user's phone is " + new Date() + ".";
             if (prefs.getBoolean("think", false)) rules += " Think carefully and step by step before answering.";
             rules += " Start every reply with one mood tag that fits it: [neutral] [happy] [sad] [surprised] [love] or [angry].";
@@ -1523,7 +1524,8 @@ public class MainActivity extends Activity {
                 contents.getJSONObject(contents.length() - 1).getJSONArray("parts").put(attachment);
             body = new JSONObject()
                 .put("systemInstruction", new JSONObject().put("parts", new JSONArray().put(new JSONObject().put("text", rules))))
-                .put("contents", contents);
+                .put("contents", contents)
+                .put("generationConfig", new JSONObject().put("maxOutputTokens", voiceMode() ? 150 : prefs.getBoolean("think", false) ? 2000 : 500));
         } catch (JSONException e) { reply("Something went wrong."); return; }
         boolean web = prefs.getBoolean("web", false);
         String file = attachment == null ? null : attachmentName;
